@@ -101,6 +101,40 @@ describe("parseLLMEvent", () => {
     const event = parseLLMEvent({ event_id: "e1", content: "x" }, false);
     expect(event.tags).toEqual({ emotion: "neutral", type: "text", intent: "reply" });
   });
+
+  it("解析可选 intensity 并夹紧到 0..1", () => {
+    const event = parseLLMEvent(
+      {
+        event_id: "e1",
+        content: "x",
+        tags: { emotion: "comfort", type: "text", intent: "reply", intensity: 1.4 },
+      },
+      false,
+    );
+    expect(event.tags.intensity).toBe(1);
+  });
+
+  it("解析可选段落 prosody 锚点", () => {
+    const event = parseLLMEvent(
+      {
+        event_id: "e1",
+        content: "x",
+        tags: {
+          emotion: "comfort",
+          type: "text",
+          intent: "reply",
+          prosody: [
+            { paragraph: 1, emotion: "encouragement", intensity: 0.8 },
+            { paragraph: "bad", emotion: "unknown" },
+          ],
+        },
+      },
+      false,
+    );
+    expect(event.tags.prosody).toEqual([
+      { paragraph: 1, emotion: "encouragement", intensity: 0.8 },
+    ]);
+  });
 });
 
 describe("parseOutputEvent", () => {
@@ -124,6 +158,14 @@ describe("parseOutputEvent", () => {
     expect(event.audio_ref).toBe(base.audio_ref);
     expect(event.route.synthesize).toBe(true);
     expect(event.timings.first_chunk_ms).toBe(836.7);
+  });
+
+  it("解析 style.intensity", () => {
+    const event = parseOutputEvent({
+      ...base,
+      style: { ...base.style, intensity: 0.7 },
+    });
+    expect(event.style.intensity).toBe(0.7);
   });
 
   it("text_fallback 时 audio_ref 为 null", () => {

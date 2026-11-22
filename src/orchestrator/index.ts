@@ -7,7 +7,7 @@
  *  3. output 失败不得影响文本显示。
  */
 
-import type { LLMEvent, LLMPart, OutputEvent } from "../contracts/index.js";
+import type { LLMEvent, LLMPart, OutputEvent, SpeechAnchor } from "../contracts/index.js";
 import {
   type InputAdapter,
   type LLMAdapter,
@@ -458,6 +458,12 @@ export class Orchestrator {
         emotion: finalEvent.tags.emotion,
         type: finalEvent.tags.type,
         intent: finalEvent.tags.intent,
+        ...(typeof finalEvent.tags.intensity === "number"
+          ? { intensity: finalEvent.tags.intensity }
+          : {}),
+        ...(finalEvent.tags.prosody?.length
+          ? { prosody: finalEvent.tags.prosody as SpeechAnchor[] }
+          : {}),
       });
       this.applyOutput(output);
     } catch (error) {

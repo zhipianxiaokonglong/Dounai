@@ -17,6 +17,7 @@ import {
   type ModelEntry,
   type OutputEvent,
   type RouteFrame,
+  type SpeechAnchor,
   type UpstreamError,
   type CitationFrame,
   type WarningFrame,
@@ -588,6 +589,8 @@ export interface SynthesisRequest {
   emotion: string;
   type: string;
   intent: string;
+  intensity?: number;
+  prosody?: SpeechAnchor[];
 }
 
 export class OutputAdapter {
@@ -621,6 +624,8 @@ export class OutputAdapter {
         emotion: synth.emotion,
         type: synth.type,
         intent: synth.intent,
+        ...(typeof synth.intensity === "number" ? { intensity: synth.intensity } : {}),
+        ...(synth.prosody?.length ? { prosody: synth.prosody } : {}),
       },
     });
 

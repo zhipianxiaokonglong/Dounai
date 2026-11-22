@@ -332,10 +332,20 @@ export function normalizeIntent(raw: unknown): { value: Intent; unknown: boolean
     : { value: "reply", unknown: true };
 }
 
+export interface SpeechAnchor {
+  paragraph: number;
+  emotion: Emotion;
+  intensity?: number;
+}
+
 export interface OutputTags {
   emotion: Emotion;
   type: ContentType;
   intent: Intent;
+  /** Optional additive upstream hint; older model layers omit it. */
+  intensity?: number;
+  /** Optional paragraph-level anchors; consumers may ignore them. */
+  prosody?: SpeechAnchor[];
 }
 
 export interface LLMEvent {
@@ -388,6 +398,32 @@ export function parseLLMEvent(raw: unknown, stream: boolean): LLMEvent {
       emotion: normalizeEmotion(tagsRaw.emotion).value,
       type: normalizeContentType(tagsRaw.type).value,
       intent: normalizeIntent(tagsRaw.intent).value,
+      ...(typeof tagsRaw.intensity === "number" && Number.isFinite(tagsRaw.intensity)
+        ? { intensity: Math.max(0, Math.min(1, tagsRaw.intensity)) }
+        : {}),
+      ...(() => {
+        const rawAnchors = Array.isArray(tagsRaw.prosody) ? tagsRaw.prosody : [];
+        const anchors = rawAnchors
+          .filter(isRecord)
+          .flatMap((anchor) => {
+            if (typeof anchor.paragraph !== "number" || !Number.isFinite(anchor.paragraph)) {
+              return [];
+            }
+            const emotion = normalizeEmotion(anchor.emotion);
+            if (emotion.unknown) return [];
+            return [
+              {
+                paragraph: Math.max(0, Math.trunc(anchor.paragraph)),
+                emotion: emotion.value,
+                ...(typeof anchor.intensity === "number" && Number.isFinite(anchor.intensity)
+                  ? { intensity: Math.max(0, Math.min(1, anchor.intensity)) }
+                  : {}),
+              },
+            ];
+          })
+          .slice(0, 3);
+        return anchors.length ? { prosody: anchors } : {};
+      })(),
     },
   };
 }
@@ -502,6 +538,7 @@ export interface StylePayload {
   pitch_semitones: number;
   source_tag: string;
   mapping_hit: boolean;
+  intensity?: number;
 }
 
 export interface RenderBlock {
@@ -586,6 +623,9 @@ export function parseOutputEvent(raw: unknown): OutputEvent {
       pitch_semitones: num(styleRaw.pitch_semitones),
       source_tag: str(styleRaw.source_tag),
       mapping_hit: bool(styleRaw.mapping_hit, true),
+      ...(typeof styleRaw.intensity === "number" && Number.isFinite(styleRaw.intensity)
+        ? { intensity: Math.max(0, Math.min(1, styleRaw.intensity)) }
+        : {}),
     },
     speech_text: str(raw.speech_text),
     audio_mime: typeof raw.audio_mime === "string" ? raw.audio_mime : null,
