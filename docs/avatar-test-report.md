@@ -79,7 +79,7 @@ C:\Users\Uanium\AppData\Local\Temp\opencode\lve-motion.png
 | 关闭 LVE | 回退 Logo，Dounai 不崩溃 |
 | 重开 LVE（端口变化） | 10–30 秒内自动发现新端口并恢复连接 |
 | 保存设置 | 通过 `dounai://avatar-settings` 事件立即重连 |
-| Tauri WebView 直连 | Dounai WebView2 网络进程直接连到 LVE `50240`，无代理 |
+| Tauri WebView 直连 | Dounai WebView2 网络进程直接连到 LVE `29358`，无代理 |
 | 默认映射 | state/emotion 映射已随连接传入，不再只有 SetModel |
 | standing talking 动作 | `talkingMotions` 每 4s 循环；离开 talking 清理定时器 |
 | 回合结束 | `default/degraded/thinking/wakeup` 发送 ClearExpression 并回 idle |
