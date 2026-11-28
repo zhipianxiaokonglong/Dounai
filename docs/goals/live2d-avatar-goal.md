@@ -110,10 +110,10 @@
 
 ## 当前下一步
 
-1. 启动 Live2DViewerEX，完成 Phase 0 实时握手/命令探测，确认消息字段与端口。
-2. 根据实测修正 `LveOutput` 的 `SetModel / SetExpression / StartMotion` 字段与重连。
-3. 若 Phase 0 证明参数注入，再实现 LVE 口型；否则 UI 明确标注 `lipSync=none`。
-4. 安装第二个 viewer（VTS / VMC）后再做 Phase 4 实时验证。
+1. P1-2：扫描 LVE 默认/Workshop 模型，设置页显示模型名称与能力；当前只自动填 Haru。
+2. P1-3：安装 VTube Studio 后，把 `VtsOutput` 接入设置页并做 token 授权/实时验证。
+3. P2：`play_sound` 实测、内置 Web Live2D、VMC、模型 pack/ToS。
+4. 持续审计日志不含对话正文、音频、密钥、模型全路径。
 
 ## 命令
 
