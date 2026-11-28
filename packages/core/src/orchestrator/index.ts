@@ -375,7 +375,12 @@ export class Orchestrator {
    */
   async submit(
     payload: SubmitPayload | string,
-    options: { sessionId?: string; model?: string; promptProfile?: string } = {},
+    options: {
+      sessionId?: string;
+      model?: string;
+      promptProfile?: string;
+      avatarActions?: string[];
+    } = {},
   ): Promise<TurnSnapshot> {
     // 允许直接传字符串：调用方只关心「发一句话」时不必构造对象
     const input: SubmitPayload =
@@ -485,6 +490,7 @@ export class Orchestrator {
           sessionId: options.sessionId ?? this.sessionId,
           model: options.model,
           promptProfile: options.promptProfile,
+          avatarActions: options.avatarActions,
         },
         {
           onDelta: (event) => {

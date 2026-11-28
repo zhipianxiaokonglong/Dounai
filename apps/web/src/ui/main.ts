@@ -930,6 +930,15 @@ function resolvePromptProfile(): string | undefined {
   return decision.profile;
 }
 
+/**
+ * 语义动作白名单：只把当前形象实际能映射的动作交给模型层旁路。
+ * 没有映射时不发白名单，模型层仍可做情绪精修但不会生成动作。
+ */
+function resolveAvatarActions(): string[] | undefined {
+  const ids = Object.keys(settings.lveActionMotions ?? {}).slice(0, 16);
+  return ids.length > 0 ? ids : undefined;
+}
+
 /** 当前选中的模型是否支持看图（纯规则在 core，UI 只提供当前选择）。 */
 function currentModelSupportsImage(): boolean {
   return modelSupportsImage(knownModels, el.modelSelect.value || settings.model || "");
@@ -1011,7 +1020,11 @@ async function send(raw: string): Promise<void> {
       payload: { kind: "text", text },
       userText: text,
       modality: "text",
-      options: { promptProfile: resolvePromptProfile(), model: el.modelSelect.value || undefined },
+      options: {
+        promptProfile: resolvePromptProfile(),
+        model: el.modelSelect.value || undefined,
+        avatarActions: resolveAvatarActions(),
+      },
     });
     syncAudio(snapshot);
     if (!snapshot.audioRef) orchestrator.notifyTextSettled();
@@ -1053,7 +1066,11 @@ async function sendImage(file: File, caption = ""): Promise<void> {
       },
       userText: bubbleText,
       modality: "image",
-      options: { promptProfile: resolvePromptProfile(), model: el.modelSelect.value || undefined },
+      options: {
+        promptProfile: resolvePromptProfile(),
+        model: el.modelSelect.value || undefined,
+        avatarActions: resolveAvatarActions(),
+      },
     });
     syncAudio(snapshot);
     if (!snapshot.audioRef) orchestrator.notifyTextSettled();
@@ -1126,7 +1143,11 @@ async function sendAudio(blob: Blob): Promise<void> {
       },
       userText: "🎙 语音消息",
       modality: "audio",
-      options: { promptProfile: resolvePromptProfile(), model: el.modelSelect.value || undefined },
+      options: {
+        promptProfile: resolvePromptProfile(),
+        model: el.modelSelect.value || undefined,
+        avatarActions: resolveAvatarActions(),
+      },
     });
     syncAudio(snapshot);
     if (!snapshot.audioRef) orchestrator.notifyTextSettled();

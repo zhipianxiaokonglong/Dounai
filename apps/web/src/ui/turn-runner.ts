@@ -12,7 +12,7 @@ export interface TurnRequest {
   payload: SubmitPayload;
   userText: string;
   modality: "text" | "image" | "audio";
-  options?: { promptProfile?: string; model?: string };
+  options?: { promptProfile?: string; model?: string; avatarActions?: string[] };
 }
 
 export class TurnRunner {

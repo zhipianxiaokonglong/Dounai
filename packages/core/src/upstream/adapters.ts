@@ -313,6 +313,13 @@ export interface TurnRequest {
    */
   promptProfile?: string;
   /**
+   * 语义动作白名单（可选）。
+   *
+   * 来自宿主当前形象驱动的动作映射键；模型层旁路只会从这个列表里选动作。
+   * 不传时模型层仍可做情绪精修，但不生成动作。
+   */
+  avatarActions?: string[];
+  /**
    * 本轮是否启用联网搜索。
    *
    * 悬浮窗**没有**自己的搜索开关：不传时由 `runTurn` 读取模型层的
@@ -442,6 +449,9 @@ export class LLMAdapter {
         ...(turn.model ? { model: turn.model } : {}),
         // 每轮覆盖提示词配置；不传则沿用模型层默认
         ...(turn.promptProfile ? { prompt_profile: turn.promptProfile } : {}),
+        ...(turn.avatarActions?.length
+          ? { avatar_actions: turn.avatarActions }
+          : {}),
         // 不传时模型层按会话设置决定，这里只透传读到的值
         ...(webSearch !== undefined ? { web_search: webSearch } : {}),
       },

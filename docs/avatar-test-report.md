@@ -96,9 +96,10 @@ C:\Users\Uanium\AppData\Local\Temp\opencode\lve-motion.png
 |---|---|
 | `npm run typecheck` | 通过 |
 | `npm run build` | 通过 |
-| `npm test`（默认，无上游服务） | 27 文件 / 235 用例：211 passed，24 skipped |
-| `npm test` + 全上游/LVE 环境 | 全部通过（live 用例按环境启用） |
+| `npm test`（全上游运行） | 27 文件通过 + 1 个 live 文件跳过；232 passed，6 skipped |
+| `npm test`（无上游服务） | 211 passed，24 skipped（live 用例按环境启用） |
 | Avatar 相关单测 | 25 个通过 |
+| `DOUNAI_LIVE_ACTIONS=1` | 真实 OmniNexus 往返：发送 `avatar_actions`，解析 `final.actions` |
 
 ## 7. 已知限制
 

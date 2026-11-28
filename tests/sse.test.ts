@@ -15,7 +15,13 @@ import {
   UpstreamRejectedError,
   UpstreamUnavailableError,
 } from "@dounai/core";
-import type { LLMEvent, MetaFrame, RouteFrame } from "@dounai/core";
+import type {
+  HttpClient,
+  HttpRequest,
+  LLMEvent,
+  MetaFrame,
+  RouteFrame,
+} from "@dounai/core";
 
 let server: Server;
 let base = "";
@@ -90,6 +96,51 @@ const finalPayload = (content: string, emotion = "comfort") => ({
 });
 
 describe("LLMAdapter SSE 解析", () => {
+  it("把形象动作白名单放进 metadata.avatar_actions", async () => {
+    const requests: HttpRequest[] = [];
+    const http: HttpClient = {
+      request: async () => ({ status: 200, body: "{}", headers: {}, elapsedMs: 0 }),
+      requestStream: async (request, onChunk) => {
+        requests.push(request);
+        onChunk(frame("final", finalPayload("我在。")));
+      },
+    };
+    const adapter = new LLMAdapter("http://test", http);
+    await adapter.runTurn(
+      {
+        eventId: "e1",
+        parts: [{ modality: "text", content: "hi" }],
+        avatarActions: ["wave", "nod"],
+      },
+      {},
+    );
+
+    const body = JSON.parse(requests[0]?.body ?? "{}") as {
+      metadata?: { avatar_actions?: string[] };
+    };
+    expect(body.metadata?.avatar_actions).toEqual(["wave", "nod"]);
+  });
+
+  it("没有动作白名单时不发送 avatar_actions", async () => {
+    const requests: HttpRequest[] = [];
+    const http: HttpClient = {
+      request: async () => ({ status: 200, body: "{}", headers: {}, elapsedMs: 0 }),
+      requestStream: async (request, onChunk) => {
+        requests.push(request);
+        onChunk(frame("final", finalPayload("我在。")));
+      },
+    };
+    const adapter = new LLMAdapter("http://test", http);
+    await adapter.runTurn(
+      { eventId: "e1", parts: [{ modality: "text", content: "hi" }] },
+      {},
+    );
+    const body = JSON.parse(requests[0]?.body ?? "{}") as {
+      metadata?: Record<string, unknown>;
+    };
+    expect(body.metadata?.avatar_actions).toBeUndefined();
+  });
+
   it("按契约顺序解析 meta → route → delta → final", async () => {
     const metas: MetaFrame[] = [];
     const routes: RouteFrame[] = [];

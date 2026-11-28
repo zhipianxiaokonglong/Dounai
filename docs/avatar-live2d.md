@@ -85,6 +85,8 @@ talking 循环动作：
 - `default / degraded / thinking / wakeup` 会清除上一轮临时表情，回答结束回 idle。
 - 语义动作只在 OmniNexus 旁路开启时到达；`at=start` 立即播放，`at=end` 排队到本轮
   `talking` 结束后再播。未配置的动作 id 直接忽略，不会报错。
+- Dounai 会把 `lveActionMotions` 的键作为 `metadata.avatar_actions` 发给模型层；没有映射时
+  不发送白名单，模型层仍可做情绪精修但不会生成动作。
 - OmniNexus 关闭旁路时不会下发 `actions`，行为与旧版本完全一致。
 
 ## 4. 调试面板
