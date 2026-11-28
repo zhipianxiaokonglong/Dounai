@@ -383,6 +383,7 @@ data: {"event_id":"…","session_id":"…","content":"完整文本","stream":fal
 npm test           # 190 个 JS/TS 用例（16 文件）；上游未启动时 integration 标记为 skipped
 npm run typecheck  # 类型检查 + core 边界检查
 npm run check:security    # 检查上游是否只监听回环
+npm run check:contracts   # 跨仓库情绪枚举一致性
 npm run verify:artifacts  # 检查 exe 是否早于 HEAD / 是否误用旧包
 cargo test --release --manifest-path apps/desktop/src-tauri/Cargo.toml   # 14 个 Rust 单测
 ```

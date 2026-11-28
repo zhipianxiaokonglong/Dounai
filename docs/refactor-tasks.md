@@ -44,7 +44,9 @@
   - `docs/security-bff.md`
   - `npm run check:security`
   - `npm run verify:artifacts`
-- [ ] **P2-5** 跨仓库契约漂移 CI 校验（下一阶段）
+- [x] **P2-5** 跨仓库契约漂移校验
+  - `npm run check:contracts` 对比 Dounai / OmniNexus / MoodVoice 的 12 类情绪
+  - 任一仓库不存在时跳过，单仓库检出也能通过
 
 ## 验收命令
 
@@ -54,12 +56,12 @@ npm run typecheck
 npm run build
 cargo test --release --manifest-path apps/desktop/src-tauri/Cargo.toml
 npm run check:security
+npm run check:contracts
 npm run verify:artifacts
 ```
 
 ## 未完成项说明
 
 - **P1-4**：`main.ts` 仍是 UI 入口，负责 DOM 绑定与事件；纯状态已下沉。继续抽控制器属于行为等价重构，建议单独 PR。
-- **P2-5**：跨仓库契约校验需要同时读取 OmniNexus / MoodVoice 的运行时契约；当前以各自仓库测试与 `/v1/contract` 为准。
 - **F-03 BFF**：本轮只做威胁模型与自检，不把 8101/8102/8103 暴露到公网。
 - **F-05 旧 exe**：`D:\Program\DounaiUI\dounai.exe` 保留但 `verify:artifacts` 会提示为旧包；当前验收请用仓库根目录 `dounai.exe`。

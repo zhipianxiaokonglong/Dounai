@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit && npm run typecheck:core && npm run check:boundaries",
     "typecheck:core": "tsc -p packages/core/tsconfig.json --noEmit",
     "check:boundaries": "node scripts/check-boundaries.mjs",
+    "check:contracts": "node scripts/check-contracts.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "tsc --noEmit",
