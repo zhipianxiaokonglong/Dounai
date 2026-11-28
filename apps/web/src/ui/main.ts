@@ -25,6 +25,7 @@ import { createHttpClient } from "./transport.js";
 import { createMediaResolver } from "./media.js";
 import { LocalSessionStore } from "./session-store.js";
 import { LocalHistoryStore } from "./history.js";
+import { TurnRunner } from "./turn-runner.js";
 import {
   listenAppEvent,
   mountTrayBridge,
@@ -132,23 +133,11 @@ const orchestrator = new Orchestrator(
   { sessions },
 );
 
+const turns = new TurnRunner(orchestrator, history);
+
 /* ------------------------------------------------------------------ */
 /* 历史记录（宿主侧，仅文本）                                          */
 /* ------------------------------------------------------------------ */
-
-function recordUser(text: string, modality: "text" | "image" | "audio"): void {
-  history.append(orchestrator.currentSessionId(), { role: "user", text, modality });
-}
-
-function recordAssistant(snapshot: TurnSnapshot): void {
-  if (!snapshot.text.trim()) return;
-  history.append(orchestrator.currentSessionId(), {
-    role: "assistant",
-    text: snapshot.text,
-    emotion: snapshot.emotion,
-    hadAudio: Boolean(snapshot.audioRef),
-  });
-}
 
 function appendRestoredAssistant(message: {
   text: string;
@@ -875,15 +864,15 @@ async function send(raw: string): Promise<void> {
   el.input.value = "";
   renderControls(lastSnapshot ?? idleSnapshot());
   appendUserBubble(text, "text");
-  recordUser(text, "text");
   currentBubble = null;
 
   try {
-    const snapshot = await orchestrator.submit(
-      { kind: "text", text },
-      { promptProfile: resolvePromptProfile(), model: el.modelSelect.value || undefined },
-    );
-    recordAssistant(snapshot);
+    const snapshot = await turns.run({
+      payload: { kind: "text", text },
+      userText: text,
+      modality: "text",
+      options: { promptProfile: resolvePromptProfile(), model: el.modelSelect.value || undefined },
+    });
     syncAudio(snapshot);
     if (!snapshot.audioRef) orchestrator.notifyTextSettled();
   } finally {
@@ -907,13 +896,12 @@ async function sendImage(file: File, caption = ""): Promise<void> {
     ? `🖼 图片：${file.name || "粘贴的图片"}\n${text}`
     : `🖼 图片：${file.name || "粘贴的图片"}`;
   appendUserBubble(bubbleText, "image");
-  recordUser(bubbleText, "image");
   currentBubble = null;
 
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const snapshot = await orchestrator.submit(
-      {
+    const snapshot = await turns.run({
+      payload: {
         kind: "image",
         bytes,
         filename: file.name || undefined,
@@ -923,9 +911,10 @@ async function sendImage(file: File, caption = ""): Promise<void> {
         // 发图前先查当前模型能力（不支持就不发，避免上游降级成"答非所问"）
         modelSupportsImage: currentModelSupportsImage(),
       },
-      { promptProfile: resolvePromptProfile(), model: el.modelSelect.value || undefined },
-    );
-    recordAssistant(snapshot);
+      userText: bubbleText,
+      modality: "image",
+      options: { promptProfile: resolvePromptProfile(), model: el.modelSelect.value || undefined },
+    });
     syncAudio(snapshot);
     if (!snapshot.audioRef) orchestrator.notifyTextSettled();
   } catch (error) {
@@ -983,16 +972,22 @@ async function sendAudio(blob: Blob): Promise<void> {
   busy = true;
   renderControls(lastSnapshot ?? idleSnapshot());
   appendUserBubble("🎙 语音消息", "audio");
-  recordUser("🎙 语音消息", "audio");
   currentBubble = null;
 
   try {
     const bytes = new Uint8Array(await blob.arrayBuffer());
-    const snapshot = await orchestrator.submit(
-      { kind: "audio", bytes, filename: "voice.webm", mime: "audio/webm", language: "zh" },
-      { promptProfile: resolvePromptProfile(), model: el.modelSelect.value || undefined },
-    );
-    recordAssistant(snapshot);
+    const snapshot = await turns.run({
+      payload: {
+        kind: "audio",
+        bytes,
+        filename: "voice.webm",
+        mime: "audio/webm",
+        language: "zh",
+      },
+      userText: "🎙 语音消息",
+      modality: "audio",
+      options: { promptProfile: resolvePromptProfile(), model: el.modelSelect.value || undefined },
+    });
     syncAudio(snapshot);
     if (!snapshot.audioRef) orchestrator.notifyTextSettled();
   } catch (error) {

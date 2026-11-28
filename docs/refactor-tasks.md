@@ -29,7 +29,9 @@
 - [x] **P1-3** UI 控制器拆分（第一阶段）
   - session store、history store、media resolver、notices 从 `main.ts` 拆出
   - 隐藏窗口停止轮询；失败退避；清理旧音频
-- [ ] **P1-4** 把 `main.ts` 剩余编排抽成 `ChatController`（下一阶段）
+- [x] **P1-4** 把回合流程从 `main.ts` 抽成 `TurnRunner` + 测试
+  - 历史写入、模态、降级空文本行为可单独测试
+  - `main.ts` 仍保留 DOM 绑定与事件入口（视图层职责）
 
 ## P2
 
@@ -62,6 +64,5 @@ npm run verify:artifacts
 
 ## 未完成项说明
 
-- **P1-4**：`main.ts` 仍是 UI 入口，负责 DOM 绑定与事件；纯状态已下沉。继续抽控制器属于行为等价重构，建议单独 PR。
 - **F-03 BFF**：本轮只做威胁模型与自检，不把 8101/8102/8103 暴露到公网。
 - **F-05 旧 exe**：`D:\Program\DounaiUI\dounai.exe` 保留但 `verify:artifacts` 会提示为旧包；当前验收请用仓库根目录 `dounai.exe`。
