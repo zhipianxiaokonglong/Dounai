@@ -14,7 +14,7 @@ import { join, relative } from "node:path";
 
 const ROOT = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 const CORE = join(ROOT, "packages/core/src");
-const UI = join(ROOT, "src");
+const UI = join(ROOT, "apps/web/src");
 
 const failures = [];
 

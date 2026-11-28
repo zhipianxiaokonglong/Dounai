@@ -220,13 +220,13 @@ Dounai 有**单实例保护**：再次双击图标时，不会启动新进程，
 
 形象层与交互框架是解耦的。要换成正式助手形象：
 
-1. 在 `src/avatar/renderers/` 新建一个文件，实现 `AvatarRenderer` 接口
+1. 在 `apps/web/src/avatar/renderers/` 新建一个文件，实现 `AvatarRenderer` 接口
    （`mount / setState / setEmotion / setSpeakingLevel / setTheme / unmount`）；
-2. 在 `src/ui/main.ts` 里 `registerAvatar("your-id", () => new YourRenderer())`；
+2. 在 `apps/web/src/ui/main.ts` 里 `registerAvatar("your-id", () => new YourRenderer())`；
 3. 把设置里的 `avatarRenderer` 改成 `your-id`。
 
 **其他代码零改动**——编排器、状态机、音频驱动都不知道形象是什么样子。
-接口定义见 `src/avatar/types.ts`，默认实现见 `src/avatar/renderers/logo.ts`。
+接口定义见 `apps/web/src/avatar/types.ts`，默认实现见 `apps/web/src/avatar/renderers/logo.ts`。
 
 ---
 

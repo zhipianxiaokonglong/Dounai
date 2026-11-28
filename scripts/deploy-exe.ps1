@@ -10,7 +10,7 @@
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
-$src = Join-Path $root 'src-tauri\target\release\dounai.exe'
+$src = Join-Path $root 'apps\desktop\src-tauri\target\release\dounai.exe'
 $dst = Join-Path $root 'dounai.exe'
 
 if (-not (Test-Path $src)) {

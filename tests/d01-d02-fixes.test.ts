@@ -13,7 +13,7 @@ import type {
   LLMAdapter,
   OutputAdapter,
 } from "@dounai/core";
-import { formatNotice } from "../src/ui/notices.js";
+import { formatNotice } from "../apps/web/src/ui/notices.js";
 
 function noticeText(snapshot: TurnSnapshot | undefined): string {
   return snapshot?.notice ? formatNotice(snapshot.notice) : "";

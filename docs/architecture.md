@@ -42,7 +42,7 @@
 Main (Rust)：窗口 / 托盘 / 全局热键 / HTTP 代理 / IPC，不持有回合状态。
 ```
 
-**编排器实际运行在 WebView**：`src/ui/main.ts` 里 `new Orchestrator(...)`。
+**编排器实际运行在 WebView**：`apps/web/src/ui/main.ts` 里 `new Orchestrator(...)`。
 这与早期文档「状态机在主进程」的写法不同，现按实现修正。
 
 原因与代价：
@@ -57,21 +57,25 @@ Main (Rust)：窗口 / 托盘 / 全局热键 / HTTP 代理 / IPC，不持有回�
 
 ```text
 packages/core/          # 领域与编排，不依赖 DOM / Tauri
-  src/contracts/        # 上游 wire 契约与解析
-  src/ports/            # HttpClient 等宿主端口
+  src/contracts/        # 上游 wire 契约、解析与结构化 Notice
+  src/ports/            # HttpClient / SessionStore / CatalogPort / MediaResolver
   src/orchestrator/     # 回合状态机
   src/upstream/         # HTTP 适配器（ports 的实现）
   src/session.ts        # 会话 ID 等纯规则
 
-src/ui/                 # 宿主渲染层（WebView）
-  main.ts, settings-page.ts, transport.ts, bridge.ts, runtime.ts
+apps/web/               # DOM 渲染与宿主适配（WebView）
+  index.html, settings.html, styles/
+  src/ui/main.ts, transport.ts, notices.ts, media.ts, session-store.ts
+  src/avatar/           # 可替换形象层
+
+apps/desktop/src-tauri/ # 窗口 / 托盘 / 热键 / 代理
 ```
 
 约束由 `scripts/check-boundaries.mjs` 在 `npm run typecheck` / `npm run build` 中强制：
 
-- `core` 不得 import `src/ui` / `src/avatar`；
+- `core` 不得 import `apps/web/src/ui` / `apps/web/src/avatar`；
 - `core` 不得直接使用 `window`、`document`、`localStorage`、`__TAURI__`、`btoa`；
-- `src/ui` 只能通过 `@dounai/core` 公共入口使用 core，不得深链 `packages/core/src`。
+- `apps/web` 只能通过 `@dounai/core` 公共入口使用 core，不得深链 `packages/core/src`。
 
 `@dounai/core` 通过 `package.json` 的 `exports` 暴露，开发期由 `tsconfig` paths
 和 Vite alias 指向源码；尚未拆成独立发布包。

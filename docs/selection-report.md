@@ -165,7 +165,7 @@ ELECTRON_RUN_AS_NODE=1  由 DeepSeek Harness 进程注入给所有子进程
 |---|---|
 | 桌面框架 | **Tauri 2** |
 | 前端 | 原生 TypeScript + Vite（无框架，减小体积与启动开销） |
-| 形象渲染 | 可替换接口 + 默认 SVG logo 实现（`src/avatar/`） |
+| 形象渲染 | 可替换接口 + 默认 SVG logo 实现（`apps/web/src/avatar/`） |
 | 跨平台 | **Windows 优先**，macOS 次之，Linux 延后 |
 | 已知代价 | 构建慢（+2–3 分钟）、依赖系统 WebView2、需自建启动自检 |
 | 已知风险 | WebView2 损坏时无法启动 → 文档给出修复指引 + 启动时检测并提示 |

@@ -128,7 +128,7 @@ snapshot.degraded === true ✅   （UI 会显示「语音不可用」徽标）
 **根因**：三个上游的安全模型都假设「调用方是本地非浏览器进程」。WebView 直连必然被拦截。
 而 `fetch` 在浏览器里把 CORS 失败与网络失败都报成同一句话，导致误判为「服务挂了」。
 
-**修复**：改为**主进程代理**（`src-tauri/src/proxy.rs`）+ 开发模式 Vite 代理，
+**修复**：改为**主进程代理**（`apps/desktop/src-tauri/src/proxy.rs`）+ 开发模式 Vite 代理，
 且代理必须**移除 `Origin`/`Referer`**（见 4.2）。修复后浏览器探活 318ms 全通。
 
 ### 4.2 【已修复】探活通过，但合成语音时 403
@@ -216,7 +216,7 @@ snapshot.degraded === true ✅   （UI 会显示「语音不可用」徽标）
 
 | 结构图条目 | 状态 | 证据 |
 |---|---|---|
-| 桌面宠物悬浮窗 | ✅ | `src-tauri/src/main.rs`：无边框/透明/置顶/`skip_taskbar` |
+| 桌面宠物悬浮窗 | ✅ | `apps/desktop/src-tauri/src/main.rs`：无边框/透明/置顶/`skip_taskbar` |
 | 托盘 | ✅ | 菜单四项：显示隐藏、勿扰、置顶、退出 |
 | 置顶 / 吸附 | ✅ | `set_always_on_top` + `snap_to_edges`（24px） |
 | 勿扰 | ✅ | 托盘项 + 状态变量 + 前端变灰/静音 |
@@ -458,7 +458,7 @@ Tauri 1 兼容、`__TAURI__` 存在但无 invoke 的中间态、无全局、null
 npm test
 
 # 3) Rust 单测
-cargo test --release --manifest-path src-tauri/Cargo.toml
+cargo test --release --manifest-path apps/desktop/src-tauri/Cargo.toml
 
 # 4) 前端构建与类型检查
 npm run typecheck

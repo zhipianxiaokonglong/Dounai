@@ -13,7 +13,7 @@ import {
   OutputAdapter,
 } from "@dounai/core";
 import { Orchestrator, type TurnSnapshot } from "@dounai/core";
-import { formatNotice } from "../../src/ui/notices.js";
+import { formatNotice } from "../../apps/web/src/ui/notices.js";
 import { pickAvailableModel } from "./helpers.js";
 
 

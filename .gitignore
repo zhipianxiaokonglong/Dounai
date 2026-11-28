@@ -3,8 +3,8 @@ node_modules/
 
 # 构建产物（由 CI / 本地 `npm run build` 生成，不入库）
 dist/
-src-tauri/target/
-src-tauri/gen/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
 
 # 本地运行与测试临时目录（含上游数据、日志、基准、截图）
 .cache/
@@ -29,5 +29,7 @@ Thumbs.db
 /dounai.exe
 # WebView2 数据目录（多级回退时可能落在 exe 同目录）
 /webview2/
+# 启动器本地导入清单（由启动器生成，不属于源码）
+/manifest.json
 # 启动日志（供用户反馈用，属于运行时数据）
 /dounai-startup.log

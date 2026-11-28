@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { parseModels } from "@dounai/core";
 import { Orchestrator, type TurnSnapshot } from "@dounai/core";
-import { formatNotice } from "../src/ui/notices.js";
+import { formatNotice } from "../apps/web/src/ui/notices.js";
 import type {
   InputAdapter,
   LLMAdapter,

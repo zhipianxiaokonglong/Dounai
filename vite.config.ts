@@ -19,19 +19,22 @@ function stripOrigin(proxy: ProxyOptions): void {
 }
 
 export default defineConfig({
-  root: ".",
+  root: "apps/web",
   resolve: {
     alias: {
       "@dounai/core": fileURLToPath(new URL("./packages/core/src/index.ts", import.meta.url)),
     },
   },
   build: {
-    outDir: "dist",
+    outDir: "../../dist",
     emptyOutDir: true,
     target: "es2022",
     sourcemap: false,
     rollupOptions: {
-      input: { main: "index.html", settings: "settings.html" },
+      input: {
+        main: fileURLToPath(new URL("./apps/web/index.html", import.meta.url)),
+        settings: fileURLToPath(new URL("./apps/web/settings.html", import.meta.url)),
+      },
     },
   },
   server: {
@@ -61,7 +64,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["tests/**/*.test.ts"],
+    include: ["../../tests/**/*.test.ts"],
     reporters: "default",
   },
 });

@@ -19,6 +19,6 @@
       "@dounai/core": ["./packages/core/src/index.ts"]
     }
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts"],
-  "exclude": ["node_modules", "dist", ".cache", "src-tauri"]
+  "include": ["packages/**/*.ts", "apps/web/src/**/*.ts", "tests/**/*.ts"],
+  "exclude": ["node_modules", "dist", ".cache", "apps/desktop"]
 }

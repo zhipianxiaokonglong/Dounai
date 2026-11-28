@@ -17,7 +17,7 @@ import {
   parseLLMEvent,
   parseUpstreamError,
 } from "@dounai/core";
-import { formatUpstreamCode } from "../src/ui/notices.js";
+import { formatUpstreamCode } from "../apps/web/src/ui/notices.js";
 
 describe("输入层错误码映射（此前 0 覆盖）", () => {
   it("超限给出「太大」而非泛化兜底", () => {

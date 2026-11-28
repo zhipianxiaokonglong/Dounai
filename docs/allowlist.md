@@ -25,7 +25,7 @@
 
 ### 2.1 前端层：CSP
 
-`src-tauri/tauri.conf.json` 里的内容安全策略：
+`apps/desktop/src-tauri/tauri.conf.json` 里的内容安全策略：
 
 ```text
 default-src 'self'
@@ -43,7 +43,7 @@ img-src     'self' data: blob: http://127.0.0.1:*
 （原因见 [`docs/cors-and-proxy.md`](docs/cors-and-proxy.md)），而代理有独立的主机校验：
 
 ```rust
-// src-tauri/src/proxy.rs
+// apps/desktop/src-tauri/src/proxy.rs
 fn is_loopback_url(url: &str) -> bool {
     // 只接受 http/https，且主机必须是：
     //   127.0.0.1 / localhost / ::1 / [::1] / 0.0.0.0
@@ -63,10 +63,10 @@ fn is_loopback_url(url: &str) -> bool {
 
 ```powershell
 # 1) 看 CSP 是否只放行本机
-Select-String -Path src-tauri/tauri.conf.json -Pattern 'connect-src'
+Select-String -Path apps/desktop/src-tauri/tauri.conf.json -Pattern 'connect-src'
 
 # 2) 看代理是否只允许回环
-Select-String -Path src-tauri/src/proxy.rs -Pattern 'is_loopback_url' -Context 0,12
+Select-String -Path apps/desktop/src-tauri/src/proxy.rs -Pattern 'is_loopback_url' -Context 0,12
 
 # 3) 搜代码里有没有外部地址（应只剩 SVG 命名空间与测试数据）
 Get-ChildItem -Recurse -Include *.ts,*.rs |

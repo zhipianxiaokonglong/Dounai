@@ -17,7 +17,7 @@ import {
   UpstreamUnavailableError,
 } from "@dounai/core";
 import type { InputEvent, LLMEvent, OutputEvent } from "@dounai/core";
-import { formatNotice } from "../src/ui/notices.js";
+import { formatNotice } from "../apps/web/src/ui/notices.js";
 
 function noticeText(snapshot: TurnSnapshot): string {
   return snapshot.notice ? formatNotice(snapshot.notice) : "";

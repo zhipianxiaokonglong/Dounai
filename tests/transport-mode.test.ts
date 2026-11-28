@@ -25,7 +25,7 @@ afterEach(() => {
 
 /** transportMode 是纯函数式判定，直接调用即可（不涉及网络）。 */
 async function transportMode(): Promise<"proxy" | "direct"> {
-  const mod = await import("../src/ui/transport.js");
+  const mod = await import("../apps/web/src/ui/transport.js");
   return mod.transportMode();
 }
 
@@ -61,7 +61,7 @@ describe("transportMode：Tauri 全局结构判定", () => {
 describe("detectRuntime：与 transportMode 口径一致", () => {
   it("有 core.invoke 时判定为 tauri", async () => {
     setTauri({ core: { invoke: async () => undefined } });
-    const { detectRuntime } = await import("../src/ui/runtime.js");
+    const { detectRuntime } = await import("../apps/web/src/ui/runtime.js");
     expect(detectRuntime()).toBe("tauri");
   });
 
@@ -70,7 +70,7 @@ describe("detectRuntime：与 transportMode 口径一致", () => {
     // 若 detectRuntime 用 __TAURI__ 存在性判断，这里会得到 tauri，
     // 而 transportMode 给 direct —— 端点解析与传输层走不同路径。
     setTauri({ event: {} });
-    const { detectRuntime } = await import("../src/ui/runtime.js");
+    const { detectRuntime } = await import("../apps/web/src/ui/runtime.js");
     expect(detectRuntime()).not.toBe("tauri");
   });
 });

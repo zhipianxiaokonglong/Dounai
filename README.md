@@ -255,7 +255,7 @@ npm run dev          # 开发模式：Vite 代理自动转发到三个上游
 ```powershell
 npm run build                                  # 产出 dist/（前端资源）
 npx tauri build --no-bundle                    # 把 dist 嵌入 exe
-# 产物：src-tauri/target/release/dounai.exe  ≈ 8.04 MB
+# 产物：apps/desktop/src-tauri/target/release/dounai.exe  ≈ 8.10 MB
 ```
 
 > ⚠️ **不要只用 `cargo build`**：那只会编译 Rust 壳，**不会把 `dist/` 嵌进去**，
@@ -272,16 +272,19 @@ npx tauri build --no-bundle                    # 把 dist 嵌入 exe
 ```text
 packages/core/      # 领域与编排，不依赖 DOM / Tauri
 ├── src/contracts/      # 三个上游的事件契约解析（宽松、前向兼容）
-├── src/ports/          # HttpClient 等宿主端口
+├── src/ports/          # HttpClient / SessionStore / CatalogPort / MediaResolver
 ├── src/upstream/       # 三个上游的 HTTP 适配器 + SSE 收集器
 ├── src/orchestrator/   # 回合状态机、事件归并、降级决策
 └── src/session.ts      # 会话 ID 等纯规则
-src/
-├── avatar/         # 可替换形象层（接口 + 注册表 + 默认 logo 实现）
-└── ui/             # 悬浮窗渲染、设置、传输层、主进程桥接
-src-tauri/
-├── src/main.rs     # 窗口、托盘、快捷键、贴边吸附
-└── src/proxy.rs    # 上游代理（仅允许回环地址）
+apps/
+├── web/            # DOM 渲染、视图模型、本地适配器
+│   ├── index.html / settings.html
+│   ├── styles/
+│   └── src/{ui,avatar}/
+└── desktop/        # Tauri 壳
+    └── src-tauri/
+        ├── src/main.rs     # 窗口、托盘、快捷键、贴边吸附
+        └── src/proxy.rs    # 上游代理（仅允许回环地址）
 tests/              # 契约 / 编排 / SSE 单测 + 真实上游集成测试
 docs/               # 架构、契约、选型、调研、用户文档、测试报告
 scripts/            # 构建、部署与依赖边界检查
@@ -378,7 +381,7 @@ data: {"event_id":"…","session_id":"…","content":"完整文本","stream":fal
 ```powershell
 npm test           # 181 个 JS/TS 用例（14 文件）；上游未启动时 integration 标记为 skipped
 npm run typecheck  # 类型检查
-cargo test --release --manifest-path src-tauri/Cargo.toml   # 14 个 Rust 单测
+cargo test --release --manifest-path apps/desktop/src-tauri/Cargo.toml   # 14 个 Rust 单测
 ```
 
 | 套件 | 用例 | 覆盖内容 |

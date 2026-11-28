@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 
 import { resolvePromptProfileId } from "@dounai/core";
-import { formatUpstreamCode } from "../src/ui/notices.js";
+import { formatUpstreamCode } from "../apps/web/src/ui/notices.js";
 
 /* ------------------------------------------------------------------ */
 /* D-03                                                                */

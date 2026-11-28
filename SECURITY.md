@@ -73,13 +73,13 @@
 
 | 类别 | 措施 | 位置 |
 |---|---|---|
-| 上游地址滥用（SSRF） | 代理只接受回环地址，`file://`/`ftp://`/外部主机一律拒绝 | `src-tauri/src/proxy.rs` 的 `is_loopback_url` |
-| 前端越权访问网络 | CSP `connect-src 'self' http://127.0.0.1:*`，双层收口 | `src-tauri/tauri.conf.json` |
-| XSS（上游返回恶意文本） | 渲染层统一 `textContent`，不用 `innerHTML` 拼接用户文本 | `src/ui/main.ts` |
-| 契约漂移导致崩溃 | 宽松解析器：忽略未知字段、必填缺失才报错 | `src/contracts/index.ts` |
-| 上游异常拖垮 UI | 逐模块降级，任一不可用不影响其他 | `src/orchestrator/index.ts` |
+| 上游地址滥用（SSRF） | 代理只接受回环地址，`file://`/`ftp://`/外部主机一律拒绝 | `apps/desktop/src-tauri/src/proxy.rs` 的 `is_loopback_url` |
+| 前端越权访问网络 | CSP `connect-src 'self' http://127.0.0.1:*`，双层收口 | `apps/desktop/src-tauri/tauri.conf.json` |
+| XSS（上游返回恶意文本） | 渲染层统一 `textContent`，不用 `innerHTML` 拼接用户文本 | `apps/web/src/ui/main.ts` |
+| 契约漂移导致崩溃 | 宽松解析器：忽略未知字段、必填缺失才报错 | `packages/core/src/contracts/index.ts` |
+| 上游异常拖垮 UI | 逐模块降级，任一不可用不影响其他 | `packages/core/src/orchestrator/index.ts` |
 | 重复实例叠加 | 单实例锁 | `tauri-plugin-single-instance` |
-| 二进制上传被当作字符串注入 | 代理走 `body_base64` 解码后原样转发，Content-Type 由前端给出 | `src-tauri/src/proxy.rs` |
+| 二进制上传被当作字符串注入 | 代理走 `body_base64` 解码后原样转发，Content-Type 由前端给出 | `apps/desktop/src-tauri/src/proxy.rs` |
 
 ### 4.2 权限模型
 
