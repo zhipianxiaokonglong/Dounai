@@ -85,6 +85,8 @@ C:\Users\Uanium\AppData\Local\Temp\opencode\lve-motion.png
 | 回合结束 | `default/degraded/thinking/wakeup` 发送 ClearExpression 并回 idle |
 | 调试面板 | 设置页可试 expId 0..7、motion，并显示 sent/recv |
 | JSON 校验 | 非法状态/表情/talking 配置不保存并提示 |
+| Driver registry | `main.ts` 不再写 `if driver === "lve"`，新增 driver 只需注册 descriptor |
+| talking 定时器单测 | 30s 假时钟验证：持续动作、离开停止、无重复 timer |
 
 ## 6. 单元/回归
 
@@ -92,9 +94,9 @@ C:\Users\Uanium\AppData\Local\Temp\opencode\lve-motion.png
 |---|---|
 | `npm run typecheck` | 通过 |
 | `npm run build` | 通过 |
-| `npm test`（默认） | 26 文件 / 227 用例：222 passed，5 skipped |
-| `npm test` + LVE 环境 | **227 passed** |
-| Avatar 相关单测 | 23 个通过 |
+| `npm test`（默认） | 27 文件 / 231 用例：226 passed，5 skipped |
+| `npm test` + LVE 环境 | **231 passed** |
+| Avatar 相关单测 | 27 个通过 |
 
 ## 7. 已知限制
 

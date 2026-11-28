@@ -20,7 +20,7 @@ import {
 import { createAvatar, registerAvatar, DEFAULT_AVATAR_ID, type AvatarState } from "../avatar/types.js";
 import { AvatarBus } from "../avatar/bus.js";
 import { DomAvatarOutput } from "../avatar/output/dom.js";
-import { LveOutput } from "../avatar/output/lve.js";
+import { createAvatarDriver } from "../avatar/drivers.js";
 import { createAudioEnvelope } from "../audio/envelope.js";
 import { LogoAvatarRenderer } from "../avatar/renderers/logo.js";
 import { loadSettings, saveSettings } from "./settings.js";
@@ -502,7 +502,8 @@ async function connectAvatar(): Promise<void> {
     await resolveLveSettings();
 
     const dom = new DomAvatarOutput(avatar, el.avatarHost, avatarCtx);
-    const outputs = settings.avatarDriver === "lve" ? [new LveOutput(), dom] : [dom];
+    const driver = createAvatarDriver(settings.avatarDriver);
+    const outputs = driver ? [driver, dom] : [dom];
     avatarBus = new AvatarBus(outputs);
     const connection = await avatarBus.connect({
       driverId: settings.avatarDriver,

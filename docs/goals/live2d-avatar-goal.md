@@ -86,6 +86,8 @@
 - [x] VTube Studio driver 脚手架（公开 WebSocket API，未实时验证）
 - [ ] VSeeFace / VMC（Rust OSC/UDP 桥）
 - [x] 两个 driver（Dom + LVE）共用同一 `AvatarOutput` / `AvatarEvent`
+- [x] 产品层 driver registry：`AVATAR_DRIVERS`，main 不再写 LVE 专用 if
+- [ ] VTS 接入设置页 + token 授权 + 实时验证
 
 ### Phase 5：发布与文档
 
