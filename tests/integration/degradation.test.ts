@@ -106,7 +106,8 @@ describe("单模块不可用", () => {
 
     const snapshot = await orchestrator.submit({ kind: "text", text: "你好" });
     expect(snapshot.state).toBe("degraded");
-    expect(snapshot.notice).toContain("模型服务未连接");
+    expect(snapshot.notice?.code).toBe("module_unavailable");
+    expect(snapshot.notice ? formatNotice(snapshot.notice) : "").toContain("模型服务未连接");
   }, 30_000);
 
   it("output 不可用：文本照常，只是没有语音", async (ctx) => {

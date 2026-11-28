@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 //! Dounai 桌面悬浮窗主进程。
 //!
 //! 职责（对应 docs/architecture.md）：

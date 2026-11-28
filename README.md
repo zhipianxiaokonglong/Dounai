@@ -3,7 +3,7 @@
 > 一款开源的 AI 情感助手——为孤独而有技术能力的你，提供有温度、且真正属于你自己的智能陪伴。
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-192%20cases-brightgreen)](docs/TEST_REPORT.md)
+[![Tests](https://img.shields.io/badge/tests-195%20cases-brightgreen)](docs/TEST_REPORT.md)
 ![Status](https://img.shields.io/badge/status-开发中-orange)
 
 **本仓库是 Dounai 的「组装层 + 桌面悬浮窗」**：它把输入层、模型层、语音层三个独立模块
@@ -380,7 +380,7 @@ data: {"event_id":"…","session_id":"…","content":"完整文本","stream":fal
 ## 🧪 测试
 
 ```powershell
-npm test           # 192 个 JS/TS 用例（17 文件）；上游未启动时 integration 标记为 skipped
+npm test           # 195 个 JS/TS 用例（18 文件）；上游未启动时 integration 标记为 skipped
 npm run typecheck  # 类型检查 + core 边界检查
 npm run check:security    # 检查上游是否只监听回环
 npm run check:contracts   # 跨仓库情绪枚举一致性
