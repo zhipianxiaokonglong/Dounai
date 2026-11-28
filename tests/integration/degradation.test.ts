@@ -11,8 +11,8 @@ import {
   InputAdapter,
   LLMAdapter,
   OutputAdapter,
-} from "../../src/upstream/adapters.js";
-import { Orchestrator, type TurnSnapshot } from "../../src/orchestrator/index.js";
+} from "@dounai/core";
+import { Orchestrator, type TurnSnapshot } from "@dounai/core";
 import { pickAvailableModel } from "./helpers.js";
 
 
@@ -67,7 +67,7 @@ beforeAll(async () => {
 });
 
 describe("单模块不可用", () => {
-  it("input 不可用：进入 degraded，给出可读提示", async () => {
+  it("input 不可用：进入 degraded，给出可读提示", async (ctx) => {
     const orchestrator = new Orchestrator(
       {
         input: new InputAdapter(DEAD),
@@ -85,10 +85,10 @@ describe("单模块不可用", () => {
     expect(snapshot.notice).toContain("输入服务未连接");
   }, 30_000);
 
-  it("llm 不可用：探活失败但不抛异常", async () => {
+  it("llm 不可用：探活失败但不抛异常", async (ctx) => {
     // 需要真实 input 作为对照组：input 必须先能正常产出事件，
     // 否则会被 input 的失败抢先拦截，测不到 llm 的降级表现。
-    if (!live.input) return;
+    if (!live.input) return ctx.skip();
 
     const orchestrator = new Orchestrator(
       {
@@ -107,16 +107,16 @@ describe("单模块不可用", () => {
     expect(snapshot.notice).toContain("模型服务未连接");
   }, 30_000);
 
-  it("output 不可用：文本照常，只是没有语音", async () => {
+  it("output 不可用：文本照常，只是没有语音", async (ctx) => {
     if (!pickedModel) {
       // 没有可用模型：跳过而非失败，并说明原因（见 helpers.ts）
       console.warn(`[integration] 跳过「output 不可用：文本照常，只是没有语音」：${pickReason}`);
-      return;
+      return ctx.skip();
     }
 
     // 需要真实 input + llm：文本来自 llm 的 final，与 output 无关，
     // 这正是本用例要证明的独立性。
-    if (!live.input || !live.llm) return;
+    if (!live.input || !live.llm) return ctx.skip();
 
     const orchestrator = new Orchestrator(
       {
@@ -138,7 +138,7 @@ describe("单模块不可用", () => {
     expect(snapshot.health.output).toBe(false);
   }, 60_000);
 
-  it("全部不可用：不崩溃，返回稳定的降级快照", async () => {
+  it("全部不可用：不崩溃，返回稳定的降级快照", async (ctx) => {
     const orchestrator = new Orchestrator(
       {
         input: new InputAdapter(DEAD),
@@ -159,7 +159,7 @@ describe("单模块不可用", () => {
 });
 
 describe("探活不阻塞 UI", () => {
-  it("三个探活并行执行，总耗时不叠加", async () => {
+  it("三个探活并行执行，总耗时不叠加", async (ctx) => {
     const orchestrator = new Orchestrator(
       {
         input: new InputAdapter(DEAD),
@@ -179,7 +179,7 @@ describe("探活不阻塞 UI", () => {
 });
 
 describe("快照契约", () => {
-  it("每次状态变化都通过 onSnapshot 通知，且快照不可变引用", async () => {
+  it("每次状态变化都通过 onSnapshot 通知，且快照不可变引用", async (ctx) => {
     const snapshots: TurnSnapshot[] = [];
     const orchestrator = new Orchestrator(
       {

@@ -7,18 +7,24 @@
  *  - 隐藏时暂停动画与电平采样。
  */
 
-import { Orchestrator, type TurnSnapshot } from "../orchestrator/index.js";
 import {
   DEFAULT_ENDPOINTS,
   InputAdapter,
   LLMAdapter,
+  Orchestrator,
   OutputAdapter,
+  createSessionId,
+  isSessionId,
+  modelSupportsImage,
   resolveAudioUrl,
-} from "../upstream/adapters.js";
+  resolvePromptProfileId,
+  type ModelEntry,
+  type TurnSnapshot,
+} from "@dounai/core";
 import { createAvatar, registerAvatar, DEFAULT_AVATAR_ID, type AvatarState } from "../avatar/types.js";
 import { LogoAvatarRenderer } from "../avatar/renderers/logo.js";
 import { loadSettings, saveSettings } from "./settings.js";
-import { resolvePromptProfileId, type ModelEntry } from "../contracts/index.js";
+import { createHttpClient } from "./transport.js";
 import {
   listenAppEvent,
   mountTrayBridge,
@@ -68,9 +74,9 @@ const runtime = detectRuntime();
 const endpoints = resolveEndpoints(settings.endpoints);
 
 const adapters = {
-  input: new InputAdapter(endpoints.input),
-  llm: new LLMAdapter(endpoints.llm),
-  output: new OutputAdapter(endpoints.output),
+  input: new InputAdapter(endpoints.input, createHttpClient()),
+  llm: new LLMAdapter(endpoints.llm, createHttpClient()),
+  output: new OutputAdapter(endpoints.output, createHttpClient()),
 };
 
 let lastSnapshot: TurnSnapshot | null = null;
@@ -110,28 +116,14 @@ let knownPromptProfiles: Set<string> | null = null;
  */
 const SESSION_KEY = "dounai.session_id";
 
-function newSessionId(): string {
-  // crypto.randomUUID 在 WebView2 里可用；退化路径手搓 v4 形如 UUID
-  const maybe = (globalThis.crypto as Crypto | undefined)?.randomUUID;
-  if (typeof maybe === "function") return maybe.call(globalThis.crypto);
-  const bytes = new Uint8Array(16);
-  for (let i = 0; i < 16; i += 1) bytes[i] = Math.floor(Math.random() * 256);
-  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x40;
-  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 function loadSessionId(): string {
   try {
     const stored = localStorage.getItem(SESSION_KEY);
-    if (stored && UUID_RE.test(stored)) return stored;
+    if (stored && isSessionId(stored)) return stored;
   } catch {
     // localStorage 不可用时退化为内存会话，不阻断对话
   }
-  const fresh = newSessionId();
+  const fresh = createSessionId();
   try {
     localStorage.setItem(SESSION_KEY, fresh);
   } catch {
@@ -606,7 +598,7 @@ function startNewSession(): void {
   el.stream.replaceChildren(el.emptyHint);
   orchestrator.reset();
   // 换新会话 ID：否则模型层仍会把新对话接到旧上下文里
-  sessionId = newSessionId();
+  sessionId = createSessionId();
   try {
     localStorage.setItem(SESSION_KEY, sessionId);
   } catch {
@@ -714,7 +706,7 @@ el.promptSelect.addEventListener("change", () => {
 
 /** 拉取提示词配置列表；失败时静默保留「默认」一项，不影响对话。 */
 async function loadPromptProfiles(): Promise<void> {
-  const profiles = await adapters.llm.listPromptProfiles();
+  const profiles = await orchestrator.listPromptProfiles();
   // D-03：记下"真实存在"的集合，供提交前校验
   knownPromptProfiles = new Set(profiles.map((profile) => profile.id));
   if (profiles.length === 0) {
@@ -764,23 +756,15 @@ function resolvePromptProfile(): string | undefined {
   return decision.profile;
 }
 
-/** 当前选中的模型是否支持看图（决定发图是否可行）。 */
+/** 当前选中的模型是否支持看图（纯规则在 core，UI 只提供当前选择）。 */
 function currentModelSupportsImage(): boolean {
-  const selected = el.modelSelect.value || settings.model || "";
-  if (!selected) {
-    // 未显式选择：只有"全部模型都不支持"时才算不支持
-    if (knownModels.length === 0) return true;
-    return knownModels.some((m) => m.inputModalities.includes("image"));
-  }
-  const entry = knownModels.find((m) => m.id === selected);
-  if (!entry) return true; // 未知模型不拦（交由上游判定）
-  return entry.inputModalities.includes("image");
+  return modelSupportsImage(knownModels, el.modelSelect.value || settings.model || "");
 }
 
 /** 读取模型清单并渲染下拉。 */
 async function loadModels(): Promise<void> {
   try {
-    knownModels = await adapters.llm.listModels();
+    knownModels = await orchestrator.listModels();
   } catch {
     // 模型层不可用：保留默认项，不阻断对话
     knownModels = [];
@@ -1026,17 +1010,55 @@ window.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !el.panel.hidden) closePanel();
 });
 
+let probeTimer: number | undefined;
+let probeDelay = 15_000;
+let probing = false;
+
+function scheduleProbe(delay = probeDelay): void {
+  if (probeTimer !== undefined) clearTimeout(probeTimer);
+  probeTimer = window.setTimeout(() => void runProbe(), delay);
+}
+
+async function runProbe(): Promise<void> {
+  // 隐藏时完全不轮询：Tauri 托盘常驻时窗口可能长时间不可见。
+  if (document.hidden) {
+    probeTimer = undefined;
+    return;
+  }
+  if (probing) {
+    scheduleProbe();
+    return;
+  }
+  probing = true;
+  try {
+    const health = await orchestrator.probe();
+    const healthy = health.input && health.llm && health.output;
+    // 有模块掉线时降低频率，恢复仍然能被发现，但不持续打上游。
+    probeDelay = healthy ? 15_000 : 30_000;
+  } catch {
+    probeDelay = Math.min(probeDelay * 2, 60_000);
+  } finally {
+    probing = false;
+    scheduleProbe();
+  }
+}
+
 document.addEventListener("visibilitychange", () => {
-  // 隐藏时停止电平采样，避免后台耗电
-  if (document.hidden) stopSpeakingLoop();
-  else if (!el.voice.paused) startSpeakingLoop();
+  // 隐藏时停止电平采样与探活，避免后台耗电
+  if (document.hidden) {
+    stopSpeakingLoop();
+    if (probeTimer !== undefined) clearTimeout(probeTimer);
+    probeTimer = undefined;
+  } else {
+    if (!el.voice.paused) startSpeakingLoop();
+    probeDelay = 15_000;
+    scheduleProbe(0);
+  }
 });
 
 // 上游可能被重启/回收：面板收起时也保持状态条新鲜，
 // 服务恢复后无需手动关闭再打开面板。
-setInterval(() => {
-  if (!document.hidden) void orchestrator.probe();
-}, 15_000);
+scheduleProbe();
 
 el.modelHint.textContent = settings.model ? `模型：${settings.model}` : "自动选择模型";
 

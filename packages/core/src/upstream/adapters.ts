@@ -4,8 +4,8 @@
  * 三个模块各自独立，任何一个不可用都不得影响其他两个（见 docs/architecture.md §6）。
  * 因此每个适配器只抛自己的错误类型，由编排层决定降级表现。
  *
- * 传输层见 `transport.ts`：生产环境经主进程代理，开发环境经 Vite 代理，
- * 二者都不受浏览器跨域限制（原因见 docs/cors-and-proxy.md）。
+ * 传输层由宿主注入 `HttpClient`：桌面端经主进程代理，开发环境经 Vite 代理。
+ * core 本身不依赖 `transport.ts` / `__TAURI__` / DOM；默认实现是 fetch 客户端。
  */
 
 import {
@@ -33,7 +33,14 @@ import {
   parseUpstreamError,
   parseWarning,
 } from "../contracts/index.js";
-import { type HttpRequest, type HttpResponse, TransportError, request, requestStream } from "./transport.js";
+import {
+  type HttpClient,
+  type HttpRequest,
+  type HttpResponse,
+  type AbortSignalLike,
+  TransportError,
+} from "../ports/http.js";
+import { createFetchHttpClient } from "./fetch_transport.js";
 import { buildMultipart, guessExtension } from "./multipart.js";
 
 export class UpstreamUnavailableError extends Error {
@@ -148,12 +155,17 @@ export interface SubmitTextResult {
   degraded: InputDegradedInfo;
 }
 
+const defaultHttpClient = createFetchHttpClient();
+
 export class InputAdapter {
-  constructor(private readonly base: string) {}
+  constructor(
+    private readonly base: string,
+    private readonly http: HttpClient = defaultHttpClient,
+  ) {}
 
   async probe(): Promise<boolean> {
     try {
-      const res = await request({
+      const res = await this.http.request({
         url: `${this.base}/healthz`,
         method: "GET",
         timeoutMs: TIMEOUTS.probe,
@@ -178,7 +190,7 @@ export class InputAdapter {
 
     let response: HttpResponse;
     try {
-      response = await request({
+      response = await this.http.request({
         url: `${this.base}/v1/inputs/text`,
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -241,7 +253,7 @@ export class InputAdapter {
 
     let response: HttpResponse;
     try {
-      response = await request({
+      response = await this.http.request({
         url: `${this.base}/v1/inputs/${kind}`,
         method: "POST",
         headers: { "Content-Type": form.contentType },
@@ -318,11 +330,14 @@ export interface PromptProfile {
 }
 
 export class LLMAdapter {
-  constructor(private readonly base: string) {}
+  constructor(
+    private readonly base: string,
+    private readonly http: HttpClient = defaultHttpClient,
+  ) {}
 
   async probe(): Promise<boolean> {
     try {
-      const res = await request({
+      const res = await this.http.request({
         url: `${this.base}/v1/healthz`,
         method: "GET",
         timeoutMs: TIMEOUTS.probe,
@@ -341,7 +356,7 @@ export class LLMAdapter {
   /** 读取模型清单（含能力与可用性）。 */
   async listModels(): Promise<ModelEntry[]> {
     try {
-      const res = await request({
+      const res = await this.http.request({
         url: `${this.base}/v1/models`,
         method: "GET",
         timeoutMs: TIMEOUTS.probe,
@@ -364,7 +379,7 @@ export class LLMAdapter {
    */
   async listPromptProfiles(): Promise<PromptProfile[]> {
     try {
-      const res = await request({
+      const res = await this.http.request({
         url: `${this.base}/v1/prompts/profiles`,
         method: "GET",
         timeoutMs: TIMEOUTS.probe,
@@ -396,7 +411,7 @@ export class LLMAdapter {
   private async sessionWebSearch(sessionId?: string): Promise<boolean | undefined> {
     if (!sessionId) return undefined;
     try {
-      const res = await request({
+      const res = await this.http.request({
         url: `${this.base}/v1/sessions/${encodeURIComponent(sessionId)}/settings`,
         method: "GET",
         timeoutMs: TIMEOUTS.probe,
@@ -418,7 +433,7 @@ export class LLMAdapter {
   async runTurn(
     turn: TurnRequest,
     callbacks: TurnCallbacks,
-    signal?: AbortSignal,
+    signal?: AbortSignalLike,
   ): Promise<LLMEvent> {
     // 搜索开关跟随模型层会话设置；显式传入时以调用方为准。
     const webSearch = turn.webSearch ?? (await this.sessionWebSearch(turn.sessionId));
@@ -453,7 +468,7 @@ export class LLMAdapter {
     const collector = createCollector(callbacks);
 
     try {
-      await requestStream(httpRequest, (chunk) => collector.feed(chunk));
+      await this.http.requestStream(httpRequest, (chunk) => collector.feed(chunk));
     } catch (error) {
       throw toUpstreamError("omninexus", "stream", error);
     }
@@ -594,11 +609,14 @@ export interface SynthesisRequest {
 }
 
 export class OutputAdapter {
-  constructor(private readonly base: string) {}
+  constructor(
+    private readonly base: string,
+    private readonly http: HttpClient = defaultHttpClient,
+  ) {}
 
   async probe(): Promise<boolean> {
     try {
-      const res = await request({
+      const res = await this.http.request({
         url: `${this.base}/api/health`,
         method: "GET",
         timeoutMs: TIMEOUTS.probe,
@@ -614,7 +632,7 @@ export class OutputAdapter {
     }
   }
 
-  async synthesize(synth: SynthesisRequest, signal?: AbortSignal): Promise<OutputEvent> {
+  async synthesize(synth: SynthesisRequest, signal?: AbortSignalLike): Promise<OutputEvent> {
     const body = JSON.stringify({
       event_id: synth.eventId,
       session_id: synth.sessionId,
@@ -631,7 +649,7 @@ export class OutputAdapter {
 
     let response: HttpResponse;
     try {
-      response = await request({
+      response = await this.http.request({
         url: `${this.base}/api/v1/outputs`,
         method: "POST",
         headers: { "Content-Type": "application/json" },

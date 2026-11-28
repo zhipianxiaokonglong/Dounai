@@ -14,8 +14,8 @@ import {
   LLMAdapter,
   UpstreamRejectedError,
   UpstreamUnavailableError,
-} from "../src/upstream/adapters.js";
-import type { LLMEvent, MetaFrame, RouteFrame } from "../src/contracts/index.js";
+} from "@dounai/core";
+import type { LLMEvent, MetaFrame, RouteFrame } from "@dounai/core";
 
 let server: Server;
 let base = "";

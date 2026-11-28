@@ -229,6 +229,24 @@ export function parseModels(raw: unknown): ModelEntry[] {
 }
 
 /**
+ * 判断当前选中的模型是否支持图片输入。
+ *
+ * 这是纯规则，放在 core 而不是 UI：
+ * - 未选择模型时，只有「全部模型都不支持」才返回 false；
+ * - 未知模型不拦截，交给上游判定；
+ * - 模型清单为空时保守返回 true，避免首屏早于加载时误禁用发图。
+ */
+export function modelSupportsImage(models: readonly ModelEntry[], modelId: string): boolean {
+  if (!modelId) {
+    if (models.length === 0) return true;
+    return models.some((model) => model.inputModalities.includes("image"));
+  }
+  const entry = models.find((model) => model.id === modelId);
+  if (!entry) return true;
+  return entry.inputModalities.includes("image");
+}
+
+/**
  * 发往模型层的**内容分区**（D-02）。
  *
  * 模型层的 `InboundEvent.parts[]` 原生接受 `{modality, content, metadata}`，
@@ -303,9 +321,9 @@ const isOneOf = <T extends string>(list: readonly T[], v: string): v is T =>
   (list as readonly string[]).includes(v);
 
 /**
- * 把上游情绪标签归一化到契约内的 9 类。
+ * 把上游情绪标签归一化到契约内的 12 类。
  *
- * 上游可能返回契约外的值（例如模型层 v2 的 12 类情绪）。
+ * 上游可能返回契约外的值（包括旧版的 fear/confusion/gratitude）。
  * 静默强转会让类型撒谎，抛错又会让整条回合失败，因此落到 `neutral`，
  * 并通过 `unknown` 标记告知调用方"上游越界"。
  */

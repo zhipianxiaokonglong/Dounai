@@ -15,10 +15,10 @@ import {
   LLMAdapter,
   OutputAdapter,
   resolveAudioUrl,
-} from "../../src/upstream/adapters.js";
-import { Orchestrator, type TurnSnapshot } from "../../src/orchestrator/index.js";
+} from "@dounai/core";
+import { Orchestrator, type TurnSnapshot } from "@dounai/core";
 import { pickAvailableModel } from "./helpers.js";
-import type { LLMEvent } from "../../src/contracts/index.js";
+import type { LLMEvent } from "@dounai/core";
 
 const ENDPOINTS = {
   input: process.env.DOUNAI_INPUT_URL ?? "http://127.0.0.1:8101",
@@ -60,8 +60,8 @@ beforeAll(async () => {
 });
 
 describe("input 契约", () => {
-  it("文字输入返回严格契约事件", async () => {
-    if (!available.input) return;
+  it("文字输入返回严格契约事件", async (ctx) => {
+    if (!available.input) return ctx.skip();
     const { event, degraded } = await input.submitText("今天有点累，想找人说说话。");
 
     expect(event.event_id).toMatch(/^[0-9a-f-]{36}$/i);
@@ -73,20 +73,17 @@ describe("input 契约", () => {
     expect(degraded).toHaveProperty("degraded");
   });
 
-  it("空文本被上游拒绝，抛 UpstreamRejectedError 而非崩溃", async () => {
-    if (!available.input) return;
+  it("空文本被上游拒绝，抛 UpstreamRejectedError 而非崩溃", async (ctx) => {
+    if (!available.input) return ctx.skip();
     await expect(input.submitText("   ")).rejects.toThrow();
   });
 });
 
 describe("OmniNexus SSE 契约", () => {
-  it("完整回合按 meta → route → delta → final 顺序产出", async () => {
-    if (!pickedModel) {
-      console.warn(`[integration] 无可用模型，相关用例将跳过：${pickReason}`);
-      return;
-    }
+  it("完整回合按 meta → route → delta → final 顺序产出", async (ctx) => {
+    if (!pickedModel) ctx.skip();
 
-    if (!available.llm) return;
+    if (!available.llm) return ctx.skip();
 
     const order: string[] = [];
     const deltas: LLMEvent[] = [];
@@ -121,13 +118,10 @@ describe("OmniNexus SSE 契约", () => {
     }
   }, 60_000);
 
-  it("同一 event_id 重投返回同一输出事件（幂等）", async () => {
-    if (!pickedModel) {
-      console.warn(`[integration] 无可用模型，相关用例将跳过：${pickReason}`);
-      return;
-    }
+  it("同一 event_id 重投返回同一输出事件（幂等）", async (ctx) => {
+    if (!pickedModel) ctx.skip();
 
-    if (!available.llm) return;
+    if (!available.llm) return ctx.skip();
     const eventId = crypto.randomUUID();
     const first = await llm.runTurn({ eventId, parts: [{ modality: "text", content: "幂等测试" }], model: pickedModel! }, {});
     const second = await llm.runTurn({ eventId, parts: [{ modality: "text", content: "幂等测试" }], model: pickedModel! }, {});
@@ -136,8 +130,8 @@ describe("OmniNexus SSE 契约", () => {
 });
 
 describe("output 契约", () => {
-  it("合成成功时返回可拼接的 audio_ref 与风格载荷", async () => {
-    if (!available.output) return;
+  it("合成成功时返回可拼接的 audio_ref 与风格载荷", async (ctx) => {
+    if (!available.output) return ctx.skip();
 
     const result = await output.synthesize({
       eventId: crypto.randomUUID(),
@@ -162,8 +156,8 @@ describe("output 契约", () => {
     }
   }, 120_000);
 
-  it("intent=tool 时不合成语音（route.synthesize=false）", async () => {
-    if (!available.output) return;
+  it("intent=tool 时不合成语音（route.synthesize=false）", async (ctx) => {
+    if (!available.output) return ctx.skip();
     const result = await output.synthesize({
       eventId: crypto.randomUUID(),
       sessionId: crypto.randomUUID(),
@@ -178,13 +172,10 @@ describe("output 契约", () => {
 });
 
 describe("全链路：input → OmniNexus → output", () => {
-  it("一次完整对话产出文本与音频，且标签来自 final", async () => {
-    if (!pickedModel) {
-      console.warn(`[integration] 无可用模型，相关用例将跳过：${pickReason}`);
-      return;
-    }
+  it("一次完整对话产出文本与音频，且标签来自 final", async (ctx) => {
+    if (!pickedModel) ctx.skip();
 
-    if (!available.input || !available.llm || !available.output) return;
+    if (!available.input || !available.llm || !available.output) return ctx.skip();
 
     const snapshots: TurnSnapshot[] = [];
     const orchestrator = new Orchestrator(
@@ -222,8 +213,8 @@ describe("全链路：input → OmniNexus → output", () => {
     expect(texts.length).toBeGreaterThan(0);
   }, 180_000);
 
-  it("音频文件真的可下载（不只是给了 URL）", async () => {
-    if (!available.output) return;
+  it("音频文件真的可下载（不只是给了 URL）", async (ctx) => {
+    if (!available.output) return ctx.skip();
 
     const result = await output.synthesize({
       eventId: crypto.randomUUID(),
@@ -234,10 +225,7 @@ describe("全链路：input → OmniNexus → output", () => {
       intent: "reply",
     });
 
-    if (result.status !== "synthesized" || !result.audio_ref) {
-      console.warn("[integration] 当前环境无 TTS 厂商，跳过音频下载校验");
-      return;
-    }
+    if (result.status !== "synthesized" || !result.audio_ref) ctx.skip();
 
     const url = resolveAudioUrl(ENDPOINTS.output, result.audio_ref)!;
     const response = await fetch(url);

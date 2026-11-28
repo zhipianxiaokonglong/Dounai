@@ -7,8 +7,8 @@
 
 import { describe, expect, it } from "vitest";
 
-import { resolvePromptProfileId } from "../src/contracts/index.js";
-import { userFacingError, UpstreamRejectedError } from "../src/upstream/adapters.js";
+import { resolvePromptProfileId } from "@dounai/core";
+import { userFacingError, UpstreamRejectedError } from "@dounai/core";
 
 /* ------------------------------------------------------------------ */
 /* D-03                                                                */

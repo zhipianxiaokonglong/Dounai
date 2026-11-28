@@ -25,7 +25,7 @@ afterEach(() => {
 
 /** transportMode 是纯函数式判定，直接调用即可（不涉及网络）。 */
 async function transportMode(): Promise<"proxy" | "direct"> {
-  const mod = await import("../src/upstream/transport.js");
+  const mod = await import("../src/ui/transport.js");
   return mod.transportMode();
 }
 
@@ -77,18 +77,18 @@ describe("detectRuntime：与 transportMode 口径一致", () => {
 
 describe("toBase64：二进制上传编码", () => {
   it("空数组编码为空串", async () => {
-    const { toBase64 } = await import("../src/upstream/transport.js");
+    const { toBase64 } = await import("@dounai/core");
     expect(toBase64(new Uint8Array([]))).toBe("");
   });
 
   it("小数据编码正确", async () => {
-    const { toBase64 } = await import("../src/upstream/transport.js");
+    const { toBase64 } = await import("@dounai/core");
     // "abc" 的 base64 是 "YWJj"
     expect(toBase64(new Uint8Array([97, 98, 99]))).toBe("YWJj");
   });
 
   it("大数组分块编码，不抛栈溢出", async () => {
-    const { toBase64 } = await import("../src/upstream/transport.js");
+    const { toBase64 } = await import("@dounai/core");
     const big = new Uint8Array(500_000);
     big.fill(65); // 'A' = 0x41
     const encoded = toBase64(big);

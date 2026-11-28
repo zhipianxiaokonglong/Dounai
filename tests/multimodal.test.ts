@@ -7,8 +7,8 @@
 
 import { createServer, type Server } from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { InputAdapter, LLMAdapter } from "../src/upstream/adapters.js";
-import { buildMultipart, guessExtension } from "../src/upstream/multipart.js";
+import { InputAdapter, LLMAdapter } from "@dounai/core";
+import { buildMultipart, guessExtension } from "@dounai/core";
 
 let server: Server;
 let base = "";

@@ -1,4 +1,5 @@
 import { defineConfig, type ProxyOptions } from "vite";
+import { fileURLToPath, URL } from "node:url";
 
 /**
  * 移除 Origin / Referer，模拟本地进程调用。
@@ -19,6 +20,11 @@ function stripOrigin(proxy: ProxyOptions): void {
 
 export default defineConfig({
   root: ".",
+  resolve: {
+    alias: {
+      "@dounai/core": fileURLToPath(new URL("./packages/core/src/index.ts", import.meta.url)),
+    },
+  },
   build: {
     outDir: "dist",
     emptyOutDir: true,

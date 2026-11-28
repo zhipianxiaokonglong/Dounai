@@ -7,7 +7,18 @@
  *  3. output 失败不得影响文本显示。
  */
 
-import type { LLMEvent, LLMPart, OutputEvent, SpeechAnchor } from "../contracts/index.js";
+import { toBase64 } from "../base64.js";
+import type {
+  ContentType,
+  Emotion,
+  Intent,
+  LLMEvent,
+  LLMPart,
+  Modality,
+  OutputEvent,
+  SpeechAnchor,
+} from "../contracts/index.js";
+import { normalizeContentType } from "../contracts/index.js";
 import {
   type InputAdapter,
   type LLMAdapter,
@@ -16,9 +27,6 @@ import {
   UpstreamUnavailableError,
   userFacingError,
 } from "../upstream/adapters.js";
-
-/** 构造后的内部标记：本轮是否由声纹唤醒触发 */
-const WAKE_FLAG = Symbol("wake");
 
 export type UiState =
   | "default"
@@ -29,7 +37,7 @@ export type UiState =
   /**
    * 已发出请求、尚未收到任何内容。
    *
-   * 存在的理由：桌面端代理当前是整包缓冲（`transport.ts` 的 `stream: false`），
+   * 存在的理由：桌面端主进程代理当前仍有整包缓冲路径，
    * 从请求到首个 delta 之间界面完全静止。实测一轮 ~2.5s，
    * 推理模型可能 10-30s——用户会以为程序崩了。
    *
@@ -48,9 +56,9 @@ export interface TurnSnapshot {
   /** 已上屏文本（delta 累积后由 final 校正） */
   text: string;
   /** 情感标签（final 为准；预留情感态） */
-  emotion: string | null;
-  contentType: string;
-  intent: string;
+  emotion: Emotion | null;
+  contentType: ContentType;
+  intent: Intent;
   /** 语音是否可用；text_fallback 时为 false */
   audioUrl: string | null;
   /** 面向用户的提示（降级/错误），无错误时为 null */
@@ -59,7 +67,7 @@ export interface TurnSnapshot {
   /** 本轮是否发生过降级 */
   degraded: boolean;
   /** 本轮输入模态，供 UI 区分气泡样式（语音/图像/文字） */
-  modality: "text" | "image" | "audio";
+  modality: Modality;
 }
 
 /**
@@ -216,12 +224,7 @@ function mbOf(bytes: number): string {
 
 /** 把字节编码成 data URI（模型层按 `data:` 前缀走 base64 分支）。 */
 function toDataUrl(bytes: Uint8Array, mime: string): string {
-  let binary = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return `data:${mime};base64,${btoa(binary)}`;
+  return `data:${mime};base64,${toBase64(bytes)}`;
 }
 
 function guessImageMime(filename?: string): string {
@@ -274,6 +277,21 @@ export class Orchestrator {
     const health: ModuleHealth = { input, llm, output };
     this.patch({ health, state: deriveState(this.snapshot.state, health) });
     return health;
+  }
+
+  /**
+   * 模型目录查询。
+   *
+   * UI 不应绕过编排层直接持有上游适配器：这里保留单一入口，
+   * 便于以后换成 BFF、缓存或权限代理而不改 UI。
+   */
+  listModels() {
+    return this.adapters.llm.listModels();
+  }
+
+  /** 提示词配置目录查询；理由同上。 */
+  listPromptProfiles() {
+    return this.adapters.llm.listPromptProfiles();
   }
 
   /** 唤醒事件入口：由 input 的 voiceprint_event 或全局热键触发。 */
@@ -518,7 +536,9 @@ export class Orchestrator {
     // 这种情况下保留模型层给出的更具体类型，避免表格/JSON 被降成纯文本。
     const renderType = output.render.type;
     const contentType =
-      renderType && renderType !== "text" ? renderType : this.snapshot.contentType;
+      renderType && renderType !== "text"
+        ? normalizeContentType(renderType).value
+        : this.snapshot.contentType;
     this.patch({
       text: output.text || this.snapshot.text,
       // 情感标签以 LLM 的 final 为准（见 docs/contracts.md §2.1）；

@@ -12,7 +12,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { parseModels } from "../src/contracts/index.js";
+import { parseModels } from "@dounai/core";
 
 /** 构造一个 /v1/models 响应。 */
 function makeModelsResponse() {

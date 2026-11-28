@@ -26,28 +26,61 @@
 │  │ AvatarLayer    │  │ ChatStream   │  │ StatusBadge  │  │
 │  │ (可替换形象)    │  │ (流式文本)    │  │ (降级/勿扰)   │  │
 │  └────────────────┘  └──────────────┘  └──────────────┘  │
-│           ▲ IPC (typed, versioned)          ▲             │
-├───────────┼─────────────────────────────────┼─────────────┤
-│  Main (Rust)                                │             │
-│  ┌──────────────────────────────────────────┴───────────┐ │
-│  │  Orchestrator（回合状态机 + 事件归并 + 背压）          │ │
-│  └───┬──────────────┬──────────────┬────────────────────┘ │
-│      │              │              │                      │
-│  ┌───▼────┐   ┌─────▼─────┐  ┌─────▼─────┐                │
-│  │ input  │   │ OmniNexus │  │  output   │  上游适配器      │
-│  │ :8101  │   │  :8102    │  │  :8103    │  (可独立降级)    │
-│  └────────┘   └───────────┘  └───────────┘                │
-└──────────────────────────────────────────────────────────┘
+│  ┌────────────────────────────────────────────────────┐  │
+│  │ packages/core                                       │  │
+│  │  Orchestrator（回合状态机 + 事件归并 + 背压）        │  │
+│  │  contracts/ · ports/ · upstream/                    │  │
+│  └───┬──────────────┬──────────────┬──────────────────┘  │
+│      │              │              │                     │
+└──────┼──────────────┼──────────────┼─────────────────────┘
+       │              │              │
+  ┌────▼────┐   ┌─────▼─────┐  ┌─────▼─────┐
+  │ input   │   │ OmniNexus │  │  output   │  上游适配器
+  │ :8101   │   │  :8102    │  │  :8103    │  (可独立降级)
+  └─────────┘   └───────────┘  └───────────┘
+
+Main (Rust)：窗口 / 托盘 / 全局热键 / HTTP 代理 / IPC，不持有回合状态。
 ```
 
-**为什么状态机在主进程而不是渲染层**：窗口可能被隐藏、渲染层可能被节流（`backgroundThrottling`），
-而回合的生命周期必须与窗口可见性解耦，否则「切走再切回」会丢事件或重复播放语音。
+**编排器实际运行在 WebView**：`src/ui/main.ts` 里 `new Orchestrator(...)`。
+这与早期文档「状态机在主进程」的写法不同，现按实现修正。
+
+原因与代价：
+
+- 早期选择 WebView 是为了让编排逻辑与 UI 共用 TypeScript 类型、单次 Vite 构建即可运行；
+- 因此窗口隐藏时回合仍依赖渲染层不被系统节流；`visibilitychange` 会暂停动画与探活，
+  但正在进行的回合不会被主进程接管；
+- 若未来把编排迁到主进程或 BFF，`packages/core` 已去掉 DOM/Tauri 直接依赖，
+  只需宿主注入 `HttpClient`，见 §2.1。
+
+### 2.1 包边界
+
+```text
+packages/core/          # 领域与编排，不依赖 DOM / Tauri
+  src/contracts/        # 上游 wire 契约与解析
+  src/ports/            # HttpClient 等宿主端口
+  src/orchestrator/     # 回合状态机
+  src/upstream/         # HTTP 适配器（ports 的实现）
+  src/session.ts        # 会话 ID 等纯规则
+
+src/ui/                 # 宿主渲染层（WebView）
+  main.ts, settings-page.ts, transport.ts, bridge.ts, runtime.ts
+```
+
+约束由 `scripts/check-boundaries.mjs` 在 `npm run typecheck` / `npm run build` 中强制：
+
+- `core` 不得 import `src/ui` / `src/avatar`；
+- `core` 不得直接使用 `window`、`document`、`localStorage`、`__TAURI__`、`btoa`；
+- `src/ui` 只能通过 `@dounai/core` 公共入口使用 core，不得深链 `packages/core/src`。
+
+`@dounai/core` 通过 `package.json` 的 `exports` 暴露，开发期由 `tsconfig` paths
+和 Vite alias 指向源码；尚未拆成独立发布包。
 
 ## 3. 回合状态机
 
 ```text
         wakeup 事件
-Idle ──────────────► Waking ──(300ms 动效)──► Listening
+Idle ──────────────► Waking ──(600ms 动效)──► Listening
   ▲                                            │
   │                                   用户提交  │
   │                                            ▼

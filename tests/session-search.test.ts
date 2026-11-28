@@ -9,7 +9,7 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { LLMAdapter } from "../src/upstream/adapters.js";
+import { LLMAdapter } from "@dounai/core";
 
 const SESSION_ID = "11111111-1111-4111-8111-111111111111";
 const SETTINGS_PATH = `/v1/sessions/${SESSION_ID}/settings`;

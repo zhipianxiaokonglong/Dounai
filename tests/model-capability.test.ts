@@ -7,13 +7,13 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-import { parseModels } from "../src/contracts/index.js";
-import { Orchestrator, type TurnSnapshot } from "../src/orchestrator/index.js";
+import { parseModels } from "@dounai/core";
+import { Orchestrator, type TurnSnapshot } from "@dounai/core";
 import type {
   InputAdapter,
   LLMAdapter,
   OutputAdapter,
-} from "../src/upstream/adapters.js";
+} from "@dounai/core";
 
 function makeInputEvent(overrides: Record<string, unknown> = {}) {
   return {

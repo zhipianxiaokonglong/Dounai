@@ -3,7 +3,7 @@
 > 一款开源的 AI 情感助手——为孤独而有技术能力的你，提供有温度、且真正属于你自己的智能陪伴。
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-187%20passed-brightgreen)](docs/TEST_REPORT.md)
+[![Tests](https://img.shields.io/badge/tests-181%20cases-brightgreen)](docs/TEST_REPORT.md)
 ![Status](https://img.shields.io/badge/status-开发中-orange)
 
 **本仓库是 Dounai 的「组装层 + 桌面悬浮窗」**：它把输入层、模型层、语音层三个独立模块
@@ -270,19 +270,21 @@ npx tauri build --no-bundle                    # 把 dist 嵌入 exe
 ## 🗂 项目结构
 
 ```text
+packages/core/      # 领域与编排，不依赖 DOM / Tauri
+├── src/contracts/      # 三个上游的事件契约解析（宽松、前向兼容）
+├── src/ports/          # HttpClient 等宿主端口
+├── src/upstream/       # 三个上游的 HTTP 适配器 + SSE 收集器
+├── src/orchestrator/   # 回合状态机、事件归并、降级决策
+└── src/session.ts      # 会话 ID 等纯规则
 src/
-├── contracts/      # 三个上游的事件契约解析（宽松、前向兼容）
-├── upstream/
-│   ├── transport.ts   # 传输层：主进程代理 / Vite 代理 两种模式
-│   └── adapters.ts    # 三个上游的 HTTP 适配器 + SSE 收集器
-├── orchestrator/   # 回合状态机、事件归并、降级决策
 ├── avatar/         # 可替换形象层（接口 + 注册表 + 默认 logo 实现）
-└── ui/             # 悬浮窗渲染、设置、主进程桥接
+└── ui/             # 悬浮窗渲染、设置、传输层、主进程桥接
 src-tauri/
 ├── src/main.rs     # 窗口、托盘、快捷键、贴边吸附
 └── src/proxy.rs    # 上游代理（仅允许回环地址）
 tests/              # 契约 / 编排 / SSE 单测 + 真实上游集成测试
 docs/               # 架构、契约、选型、调研、用户文档、测试报告
+scripts/            # 构建、部署与依赖边界检查
 ```
 
 ---
@@ -374,7 +376,7 @@ data: {"event_id":"…","session_id":"…","content":"完整文本","stream":fal
 ## 🧪 测试
 
 ```powershell
-npm test           # 173 个用例（契约 / 编排 / SSE / 多模态 / 环境探测 / 全链路 / 降级）
+npm test           # 181 个 JS/TS 用例（14 文件）；上游未启动时 integration 标记为 skipped
 npm run typecheck  # 类型检查
 cargo test --release --manifest-path src-tauri/Cargo.toml   # 14 个 Rust 单测
 ```

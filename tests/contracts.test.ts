@@ -6,8 +6,8 @@ import {
   parseLLMEvent,
   parseOutputEvent,
   parseUpstreamError,
-} from "../src/contracts/index.js";
-import { resolveAudioUrl } from "../src/upstream/adapters.js";
+} from "@dounai/core";
+import { resolveAudioUrl } from "@dounai/core";
 
 describe("parseInputEvent", () => {
   const valid = {

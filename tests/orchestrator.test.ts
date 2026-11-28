@@ -9,14 +9,14 @@
  */
 
 import { describe, expect, it, vi } from "vitest";
-import { Orchestrator, type TurnSnapshot } from "../src/orchestrator/index.js";
-import type { InputAdapter, LLMAdapter, OutputAdapter } from "../src/upstream/adapters.js";
+import { Orchestrator, type TurnSnapshot } from "@dounai/core";
+import type { InputAdapter, LLMAdapter, OutputAdapter } from "@dounai/core";
 import {
   TimeoutError,
   UpstreamRejectedError,
   UpstreamUnavailableError,
-} from "../src/upstream/adapters.js";
-import type { InputEvent, LLMEvent, OutputEvent } from "../src/contracts/index.js";
+} from "@dounai/core";
+import type { InputEvent, LLMEvent, OutputEvent } from "@dounai/core";
 
 function makeInputEvent(overrides: Partial<InputEvent> = {}): InputEvent {
   return {

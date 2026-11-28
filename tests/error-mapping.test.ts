@@ -14,8 +14,8 @@ import {
   normalizeIntent,
   parseLLMEvent,
   parseUpstreamError,
-} from "../src/contracts/index.js";
-import { userFacingError, UpstreamRejectedError } from "../src/upstream/adapters.js";
+} from "@dounai/core";
+import { userFacingError, UpstreamRejectedError } from "@dounai/core";
 
 function rejected(code: string, message = "upstream said no"): UpstreamRejectedError {
   return new UpstreamRejectedError("input", {

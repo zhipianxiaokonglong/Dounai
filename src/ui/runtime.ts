@@ -10,8 +10,8 @@
  * 被 output 的 Origin 白名单拒绝（这正是最初误判为「服务未连接」的原因）。
  */
 
-import type { Endpoints } from "../upstream/adapters.js";
-import { transportMode } from "../upstream/transport.js";
+import type { Endpoints } from "@dounai/core";
+import { transportMode } from "./transport.js";
 
 export type Runtime = "tauri" | "dev-proxy" | "static";
 
@@ -59,15 +59,4 @@ export function resolveEndpoints(overrides?: Partial<Endpoints>): Endpoints {
     if (typeof value === "string" && value.trim().length > 0) merged[key] = value.trim();
   }
   return merged;
-}
-
-/**
- * 音频地址的基址。
- *
- * dev-proxy 下 audio_ref 也必须走代理前缀，否则 <audio> 直连 8103
- * 会被 output 的 Origin 校验拒绝（表现为「有 URL 但播放失败」）。
- */
-export function resolveAudioBase(endpoints: Endpoints, runtime: Runtime): string {
-  if (runtime === "dev-proxy") return endpoints.output;
-  return endpoints.output;
 }

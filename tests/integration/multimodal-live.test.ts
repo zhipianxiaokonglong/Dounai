@@ -6,8 +6,8 @@
  */
 
 import { beforeAll, describe, expect, it } from "vitest";
-import { InputAdapter, LLMAdapter, OutputAdapter } from "../../src/upstream/adapters.js";
-import { Orchestrator } from "../../src/orchestrator/index.js";
+import { InputAdapter, LLMAdapter, OutputAdapter } from "@dounai/core";
+import { Orchestrator } from "@dounai/core";
 import { pickAvailableModel } from "./helpers.js";
 
 const LIVE = {
@@ -87,8 +87,8 @@ beforeAll(async () => {
 });
 
 describe("真实输入层：图像输入", () => {
-  it("上传 PNG 得到 modality=image 的事件，content 为受控媒体 URL", async () => {
-    if (!live.input) return;
+  it("上传 PNG 得到 modality=image 的事件，content 为受控媒体 URL", async (ctx) => {
+    if (!live.input) return ctx.skip();
 
     const result = await input.submitImage({
       bytes: tinyPng(),
@@ -101,8 +101,8 @@ describe("真实输入层：图像输入", () => {
     expect(result.event.event_id).toMatch(/^[0-9a-f-]{36}$/i);
   }, 60_000);
 
-  it("伪造内容（非图片字节）被上游拒绝，而不是静默通过", async () => {
-    if (!live.input) return;
+  it("伪造内容（非图片字节）被上游拒绝，而不是静默通过", async (ctx) => {
+    if (!live.input) return ctx.skip();
     await expect(
       input.submitImage({
         bytes: new Uint8Array([0x00, 0x01, 0x02, 0x03, 0x04, 0x05]),
@@ -114,8 +114,8 @@ describe("真实输入层：图像输入", () => {
 });
 
 describe("真实输入层：语音输入", () => {
-  it("上传 WAV 得到 modality=audio 的事件，转写结果在 metadata.asr_text", async () => {
-    if (!live.input) return;
+  it("上传 WAV 得到 modality=audio 的事件，转写结果在 metadata.asr_text", async (ctx) => {
+    if (!live.input) return ctx.skip();
 
     const result = await input.submitAudio({
       bytes: tinyWav(),
@@ -132,26 +132,20 @@ describe("真实输入层：语音输入", () => {
 });
 
 describe("真实模型层：提示词接口", () => {
-  it("能列出内置提示词配置", async () => {
-    if (!pickedModel) {
-      console.warn(`[integration] 跳过「能列出内置提示词配置」：${pickReason}`);
-      return;
-    }
+  it("能列出内置提示词配置", async (ctx) => {
+    if (!pickedModel) ctx.skip();
 
-    if (!live.llm) return;
+    if (!live.llm) return ctx.skip();
 
     const profiles = await llm.listPromptProfiles();
     expect(profiles.length).toBeGreaterThan(0);
     expect(profiles.some((profile) => profile.id === "default")).toBe(true);
   }, 30_000);
 
-  it("按轮覆盖 prompt_profile 不报错（未知 ID 由上游判定）", async () => {
-    if (!pickedModel) {
-      console.warn(`[integration] 跳过「按轮覆盖 prompt_profile 不报错（未知 ID 由上游判定）」：${pickReason}`);
-      return;
-    }
+  it("按轮覆盖 prompt_profile 不报错（未知 ID 由上游判定）", async (ctx) => {
+    if (!pickedModel) ctx.skip();
 
-    if (!live.llm) return;
+    if (!live.llm) return ctx.skip();
 
     const final = await llm.runTurn(
       {
@@ -167,13 +161,10 @@ describe("真实模型层：提示词接口", () => {
 });
 
 describe("真实全链路：图像输入", () => {
-  it("图像事件也能走通 input → 模型 → 语音", async () => {
-    if (!pickedModel) {
-      console.warn(`[integration] 跳过「图像事件也能走通 input → 模型 → 语音」：${pickReason}`);
-      return;
-    }
+  it("图像事件也能走通 input → 模型 → 语音", async (ctx) => {
+    if (!pickedModel) ctx.skip();
 
-    if (!live.input || !live.llm || !live.output) return;
+    if (!live.input || !live.llm || !live.output) return ctx.skip();
 
     const orchestrator = new Orchestrator(
       { input, llm, output },

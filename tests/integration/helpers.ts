@@ -7,8 +7,8 @@
  * 且失败信息是 503，容易被误读为"链路有问题"。
  */
 
-import type { ModelEntry } from "../../src/contracts/index.js";
-import { LLMAdapter } from "../../src/upstream/adapters.js";
+import type { ModelEntry } from "@dounai/core";
+import { LLMAdapter } from "@dounai/core";
 
 /** 集成测试可用模型的探测结果。 */
 export interface ModelPick {

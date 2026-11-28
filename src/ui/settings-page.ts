@@ -7,9 +7,10 @@
  * 密钥约定不变：设置窗口只打开各模块自带的管理界面，不读取、不存储密钥。
  */
 
-import { InputAdapter, LLMAdapter, OutputAdapter } from "../upstream/adapters.js";
+import { InputAdapter, LLMAdapter, OutputAdapter } from "@dounai/core";
 import { loadSettings, saveSettings } from "./settings.js";
 import { emitAppEvent, invokeApp, openModuleAdmin } from "./bridge.js";
+import { createHttpClient } from "./transport.js";
 
 function must<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -35,9 +36,10 @@ const el = {
 };
 
 const settings = loadSettings();
-const input = new InputAdapter(settings.endpoints.input);
-const llm = new LLMAdapter(settings.endpoints.llm);
-const output = new OutputAdapter(settings.endpoints.output);
+const http = createHttpClient();
+const input = new InputAdapter(settings.endpoints.input, http);
+const llm = new LLMAdapter(settings.endpoints.llm, http);
+const output = new OutputAdapter(settings.endpoints.output, http);
 
 let currentDevice = settings.outputDevice ?? "";
 let currentVolume = clampVolume(settings.audioVolume ?? 1);

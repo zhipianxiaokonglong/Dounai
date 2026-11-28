@@ -1,35 +1,16 @@
 /**
  * 传输层：屏蔽「浏览器直连」与「主进程代理」的差异。
  *
- * 背景（见 docs/cors-and-proxy.md）：三个上游都不允许浏览器跨域直连，
- * 因此生产环境（Tauri）必须经主进程转发；开发环境用 Vite 代理等价实现。
- *
- * 适配器只依赖本模块的 `request` / `requestStream`，不关心底层走哪条路。
+ * 该实现属于 UI/宿主侧；core 只依赖 `ports/http.ts` 的 HttpClient 接口。
  */
 
-export interface HttpRequest {
-  url: string;
-  method: string;
-  body?: string;
-  /**
-   * 二进制请求体（图像/语音上传用）。
-   *
-   * 为什么单独一个字段而不是复用 `body`：主进程代理通过 JSON IPC 通信，
-   * 无法直接传字节数组。这里统一转成 base64 交给 Rust 侧解码还原，
-   * 而直连模式直接交给 fetch —— 两条路径的语义由本层吸收，适配器无感知。
-   */
-  bodyBytes?: Uint8Array;
-  headers?: Record<string, string>;
-  timeoutMs?: number;
-  signal?: AbortSignal;
-}
-
-export interface HttpResponse {
-  status: number;
-  body: string;
-  headers: Record<string, string>;
-  elapsedMs: number;
-}
+import {
+  type HttpClient,
+  type HttpRequest,
+  type HttpResponse,
+  TransportError,
+  toBase64,
+} from "@dounai/core";
 
 export type TransportMode = "proxy" | "direct";
 
@@ -250,24 +231,6 @@ async function viaFetch(req: HttpRequest): Promise<HttpResponse> {
   }
 }
 
-/** Uint8Array → base64；分块处理，避免大图（15MB）导致调用栈溢出。 */
-export function toBase64(bytes: Uint8Array): string {
-  const hasBtoa = typeof (globalThis as { btoa?: unknown }).btoa === "function";
-  if (hasBtoa) {
-    let binary = "";
-    const chunk = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunk) {
-      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-    }
-    return (globalThis as { btoa: (s: string) => string }).btoa(binary);
-  }
-  // Node 测试环境兜底
-  const bufferCtor = (globalThis as { Buffer?: { from: (b: Uint8Array) => { toString: (e: string) => string } } })
-    .Buffer;
-  if (bufferCtor) return bufferCtor.from(bytes).toString("base64");
-  throw new TransportError("encode", "当前环境不支持 base64 编码");
-}
-
 /**
  * fetch 失败的原因在浏览器里被刻意模糊化（CORS 与网络错误都报 "Failed to fetch"）。
  * 这里给出可操作的诊断提示，避免用户误以为上游挂了。
@@ -281,15 +244,6 @@ function describeFetchFailure(error: unknown, url: string): string {
     );
   }
   return message;
-}
-
-export class TransportError extends Error {
-  readonly kind: string;
-  constructor(kind: string, message: string) {
-    super(message);
-    this.name = "TransportError";
-    this.kind = kind;
-  }
 }
 
 /**
@@ -306,8 +260,7 @@ export class TransportError extends Error {
 export async function requestStream(
   req: HttpRequest,
   onChunk: (chunk: string) => boolean | void,
-): Promise<void> {
-  const invoke = tauriInvoke();
+): Promise<void> {  const invoke = tauriInvoke();
   if (invoke) {
     // 桌面端：走主进程的真流式代理。
     //
@@ -359,4 +312,9 @@ export async function requestStream(
   } finally {
     clearTimeout(timeout);
   }
+}
+
+/** UI/host entry point: adapters receive this port instead of importing it. */
+export function createHttpClient(): HttpClient {
+  return { request, requestStream };
 }

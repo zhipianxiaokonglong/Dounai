@@ -282,4 +282,4 @@ GET /v1/sessions/{session_id}/settings  →  {"session_id": "…", "web_search":
 - 对缺失的可选字段提供默认值；
 - 对**必填字段缺失**报错并降级，而不是崩溃。
 
-对应实现见 `src/contracts/*.ts` 的解析函数与 `tests/contracts` 的契约测试。
+对应实现见 `packages/core/src/contracts/index.ts` 的解析函数与 `tests/contracts` 的契约测试。
