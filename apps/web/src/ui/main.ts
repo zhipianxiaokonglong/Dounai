@@ -284,7 +284,8 @@ function renderWelcomeHint(health: TurnSnapshot["health"]): void {
 
 function renderStream(snapshot: TurnSnapshot, text: string): void {
   if (!text) {
-    el.emptyHint.hidden = false;
+    // 历史/上一轮气泡已经存在时，不要因为本次快照 text 为空而重新露出空态提示
+    el.emptyHint.hidden = el.stream.querySelector(".bubble") !== null;
     return;
   }
   el.emptyHint.hidden = true;
