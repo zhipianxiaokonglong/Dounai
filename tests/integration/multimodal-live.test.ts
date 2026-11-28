@@ -175,10 +175,8 @@ describe("真实全链路：图像输入", () => {
       { kind: "image", bytes: tinyPng(), filename: "probe.png", mime: "image/png" },
       { model: pickedModel! },
     );
-
-    expect(snapshot.modality).toBe("image");
     expect(snapshot.text.length).toBeGreaterThan(0);
     // 语音可能因 TTS 不可用而降级，但文本必须在
-    if (!snapshot.audioUrl) expect(snapshot.degraded).toBe(true);
+    if (!snapshot.audioRef) expect(snapshot.degraded).toBe(true);
   }, 180_000);
 });

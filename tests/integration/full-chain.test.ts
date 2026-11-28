@@ -195,8 +195,9 @@ describe("全链路：input → OmniNexus → output", () => {
     expect(snapshot.health).toEqual({ input: true, llm: true, output: true });
 
     // 音频地址要么可用，要么明确降级——两者都可接受，但必须自洽
-    if (snapshot.audioUrl) {
-      expect(snapshot.audioUrl).toMatch(/^http:\/\/127\.0\.0\.1:8103\//);
+    if (snapshot.audioRef) {
+      const url = resolveAudioUrl(ENDPOINTS.output, snapshot.audioRef);
+      expect(url).toMatch(/^http:\/\/127\.0\.0\.1:8103\//);
       expect(snapshot.degraded).toBe(false);
     } else {
       expect(snapshot.degraded).toBe(true);

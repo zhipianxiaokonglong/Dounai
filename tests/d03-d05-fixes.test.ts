@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 
 import { resolvePromptProfileId } from "@dounai/core";
-import { userFacingError, UpstreamRejectedError } from "@dounai/core";
+import { formatUpstreamCode } from "../src/ui/notices.js";
 
 /* ------------------------------------------------------------------ */
 /* D-03                                                                */
@@ -45,16 +45,6 @@ describe("D-03 提示词配置失效保护", () => {
 /* D-05                                                                */
 /* ------------------------------------------------------------------ */
 
-/** 构造一个上游拒绝错误（供映射测试用）。 */
-function rejected(code: string): UpstreamRejectedError {
-  return new UpstreamRejectedError("omninexus", {
-    code,
-    message: "raw upstream message",
-    retryable: false,
-    requestId: null,
-  });
-}
-
 describe("D-05 错误码映射", () => {
   const cases: Array<[string, string]> = [
     // 模型 / 厂商
@@ -89,7 +79,7 @@ describe("D-05 错误码映射", () => {
 
   for (const [code, expectText] of cases) {
     it(`${code} 映射到可定位的提示`, () => {
-      const msg = userFacingError(rejected(code));
+      const msg = formatUpstreamCode(code);
       expect(msg).toContain(expectText);
       // 反向断言：不得落到兜底文案（那正是原缺陷）
       expect(msg).not.toBe("上游服务返回了错误，稍后重试。");
@@ -97,13 +87,13 @@ describe("D-05 错误码映射", () => {
   }
 
   it("未知错误码仍走兜底，不抛出", () => {
-    expect(userFacingError(rejected("SOMETHING_NEW"))).toBe(
+    expect(formatUpstreamCode("SOMETHING_NEW")).toBe(
       "上游服务返回了错误，稍后重试。",
     );
   });
 
   it("不把上游原文透给用户", () => {
-    const msg = userFacingError(rejected("PROVIDER_AUTH"));
+    const msg = formatUpstreamCode("PROVIDER_AUTH");
     expect(msg).not.toContain("raw upstream message");
   });
 });

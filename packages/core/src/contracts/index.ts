@@ -228,6 +228,15 @@ export function parseModels(raw: unknown): ModelEntry[] {
   return out;
 }
 
+/** 提示词配置（模型层 `/v1/prompts/profiles` 的返回项）。 */
+export interface PromptProfile {
+  id: string;
+  name: string;
+  description: string;
+  builtin: boolean;
+  activeVersion: number;
+}
+
 /**
  * 判断当前选中的模型是否支持图片输入。
  *

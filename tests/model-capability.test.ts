@@ -9,11 +9,16 @@ import { describe, expect, it, vi } from "vitest";
 
 import { parseModels } from "@dounai/core";
 import { Orchestrator, type TurnSnapshot } from "@dounai/core";
+import { formatNotice } from "../src/ui/notices.js";
 import type {
   InputAdapter,
   LLMAdapter,
   OutputAdapter,
 } from "@dounai/core";
+
+function noticeText(snapshot: TurnSnapshot | undefined): string {
+  return snapshot?.notice ? formatNotice(snapshot.notice) : "";
+}
 
 function makeInputEvent(overrides: Record<string, unknown> = {}) {
   return {
@@ -136,8 +141,9 @@ describe("发图前能力检查", () => {
 
     const last = snapshots[snapshots.length - 1];
     expect(last?.state).toBe("degraded");
-    expect(last?.notice).toContain("当前模型不支持图片");
-    expect(last?.notice).toContain("可看图");
+    expect(last?.notice?.code).toBe("image_not_supported");
+    expect(noticeText(last)).toContain("当前模型不支持图片");
+    expect(noticeText(last)).toContain("可看图");
   });
 
   it("模型支持图片时正常发送（走 data URI 分区）", async () => {

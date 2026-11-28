@@ -4,6 +4,8 @@
  * 背景（Issue #2）：输入层 10 个错误码此前全部未映射，一律落到
  * 「上游服务返回了错误，稍后重试」；且输入层/语音层错误体不带
  * `retryable`，缺省成 false，「临时故障可重试」也说错了。
+ *
+ * C-02 之后：core 只给出 `Notice`，文案由 UI 的 `formatNotice` 负责。
  */
 
 import { describe, expect, it } from "vitest";
@@ -15,49 +17,40 @@ import {
   parseLLMEvent,
   parseUpstreamError,
 } from "@dounai/core";
-import { userFacingError, UpstreamRejectedError } from "@dounai/core";
-
-function rejected(code: string, message = "upstream said no"): UpstreamRejectedError {
-  return new UpstreamRejectedError("input", {
-    code,
-    message,
-    retryable: false,
-    requestId: null,
-  });
-}
+import { formatUpstreamCode } from "../src/ui/notices.js";
 
 describe("输入层错误码映射（此前 0 覆盖）", () => {
   it("超限给出「太大」而非泛化兜底", () => {
-    const text = userFacingError(rejected("payload_too_large"));
+    const text = formatUpstreamCode("payload_too_large");
     expect(text).toContain("太大");
     expect(text).not.toContain("稍后重试。"); // 不该是兜底文案
   });
 
   it("隐私拒答说明内容未上传", () => {
-    expect(userFacingError(rejected("privacy_disabled"))).toContain("隐私");
+    expect(formatUpstreamCode("privacy_disabled")).toContain("隐私");
   });
 
   it("缺授权给出授权提示", () => {
-    expect(userFacingError(rejected("consent_required"))).toContain("授权");
+    expect(formatUpstreamCode("consent_required")).toContain("授权");
   });
 
   it("鉴权失败指向令牌配置", () => {
-    expect(userFacingError(rejected("unauthorized"))).toContain("令牌");
+    expect(formatUpstreamCode("unauthorized")).toContain("令牌");
   });
 
   it("格式不支持给出可用的替代格式", () => {
-    const text = userFacingError(rejected("unsupported_media"));
+    const text = formatUpstreamCode("unsupported_media");
     expect(text).toContain("PNG");
     expect(text).toContain("WAV");
   });
 
   it("来源被拒指向白名单配置", () => {
-    expect(userFacingError(rejected("forbidden_origin"))).toContain("白名单");
+    expect(formatUpstreamCode("forbidden_origin")).toContain("白名单");
   });
 
   it("其余输入层码都有专属文案（不再落兜底）", () => {
     for (const code of ["invalid_input", "invalid_request", "provider_unavailable", "conflict", "not_found"]) {
-      const text = userFacingError(rejected(code));
+      const text = formatUpstreamCode(code);
       expect(text, `${code} 不应落到兜底`).not.toBe("上游服务返回了错误，稍后重试。");
     }
   });
@@ -65,12 +58,12 @@ describe("输入层错误码映射（此前 0 覆盖）", () => {
 
 describe("语音层错误码映射", () => {
   it("格式不支持与厂商未知各有专属文案", () => {
-    expect(userFacingError(rejected("unsupported_format"))).toContain("格式");
-    expect(userFacingError(rejected("unknown_provider"))).toContain("厂商");
+    expect(formatUpstreamCode("unsupported_format")).toContain("格式");
+    expect(formatUpstreamCode("unknown_provider")).toContain("厂商");
   });
 
   it("缓存失败说明不影响正文", () => {
-    expect(userFacingError(rejected("cache_write_failed"))).toContain("不影响本次内容");
+    expect(formatUpstreamCode("cache_write_failed")).toContain("不影响本次内容");
   });
 });
 

@@ -14,18 +14,21 @@ import type {
   Intent,
   LLMEvent,
   LLMPart,
-  Modality,
   OutputEvent,
+  PromptProfile,
   SpeechAnchor,
 } from "../contracts/index.js";
-import { normalizeContentType } from "../contracts/index.js";
+import { normalizeContentType, resolvePromptProfileId } from "../contracts/index.js";
+import type { Notice } from "../contracts/notice.js";
+import type { CatalogPort } from "../ports/catalog.js";
+import type { SessionStore } from "../ports/session.js";
+import { createSessionId } from "../session.js";
+import { moduleUnavailable, toNotice } from "./notices.js";
 import {
   type InputAdapter,
   type LLMAdapter,
   type OutputAdapter,
-  UpstreamRejectedError,
   UpstreamUnavailableError,
-  userFacingError,
 } from "../upstream/adapters.js";
 
 export type UiState =
@@ -59,15 +62,13 @@ export interface TurnSnapshot {
   emotion: Emotion | null;
   contentType: ContentType;
   intent: Intent;
-  /** 语音是否可用；text_fallback 时为 false */
-  audioUrl: string | null;
-  /** 面向用户的提示（降级/错误），无错误时为 null */
-  notice: string | null;
+  /** 语音资源引用（相对地址）；可播放 URL 由宿主 MediaResolver 解析 */
+  audioRef: string | null;
+  /** 面向用户的提示（降级/错误）；只含 code，不含文案 */
+  notice: Notice | null;
   health: ModuleHealth;
   /** 本轮是否发生过降级 */
   degraded: boolean;
-  /** 本轮输入模态，供 UI 区分气泡样式（语音/图像/文字） */
-  modality: Modality;
 }
 
 /**
@@ -120,7 +121,7 @@ export interface OrchestratorEvents {
  */
 type BuildPartsResult =
   | { ok: true; parts: LLMPart[] }
-  | { ok: false; notice: string };
+  | { ok: false; notice: Notice };
 
 function buildParts(
   input: SubmitPayload,
@@ -135,16 +136,16 @@ function buildParts(
     if (input.modelSupportsImage === false) {
       return {
         ok: false,
-        notice:
-          "当前模型不支持图片输入，这张图不会被读取。\n" +
-          "请在设置里换一个「可看图」的模型（面板顶部模型下拉里会标注），" +
-          "或在启动器「厂商」页为模型层接入一个视觉模型。",
+        notice: { code: "image_not_supported", module: "core", retryable: false },
       };
     }
 
     const mime = input.mime ?? guessImageMime(input.filename);
     if (!mime.startsWith("image/")) {
-      return { ok: false, notice: "图片类型无法识别，换一张 PNG / JPEG / WebP 再试。" };
+      return {
+        ok: false,
+        notice: { code: "image_type_unsupported", module: "core", retryable: false },
+      };
     }
 
     // 体积保护：先估算，超限就不发送。
@@ -156,10 +157,15 @@ function buildParts(
       const maxBinaryBytes = Math.floor((MAX_IMAGE_PART_CHARS - 64) / 4 * 3);
       return {
         ok: false,
-        notice:
-          `图片太大（约 ${mbOf(input.bytes.byteLength)} MB，单张上限约 ` +
-          `${mbOf(maxBinaryBytes)} MB）。请裁剪或压缩后重试——` +
-          "我没有自动压缩，因为压缩会降低图内文字的识别效果。",
+        notice: {
+          code: "image_too_large",
+          module: "core",
+          retryable: false,
+          params: {
+            sizeMb: mbOf(input.bytes.byteLength),
+            maxMb: mbOf(maxBinaryBytes),
+          },
+        },
       };
     }
 
@@ -188,11 +194,12 @@ function buildParts(
   // 混为一谈会让用户对着一个空录音去查厂商密钥。
   const transcript = event.metadata.asr_text.trim();
   if (event.metadata.asr_status !== "completed" || !transcript) {
-    const notice =
-      event.metadata.asr_status === "empty"
-        ? "没有听到语音内容，请再说一次，或改用文字输入。"
-        : "语音转写不可用（输入层没有可用的转写能力）。可以改用文字输入，" +
-          "或在启动器「厂商」页为输入层配置带转写能力的厂商。";
+    const isEmpty =
+      event.metadata.asr_status === "empty" ||
+      (event.metadata.asr_status === "completed" && !transcript);
+    const notice: Notice = isEmpty
+      ? { code: "asr_empty", module: "input", retryable: true }
+      : { code: "asr_unavailable", module: "input", retryable: false };
     return { ok: false, notice };
   }
   return { ok: true, parts: [{ modality: "text", content: transcript }] };
@@ -241,18 +248,19 @@ const IDLE_SNAPSHOT: TurnSnapshot = {
   emotion: null,
   contentType: "text",
   intent: "reply",
-  audioUrl: null,
+  audioRef: null,
   notice: null,
   // 探活完成前按「可用」处理，避免首屏误报 degraded；
   // 真正的不可用由 probe() 的结果覆盖（见 docs/architecture.md §6）。
   health: { input: true, llm: true, output: true },
   degraded: false,
-  modality: "text",
 };
 
 export class Orchestrator {
   private snapshot: TurnSnapshot = { ...IDLE_SNAPSHOT };
   private readonly handledFinals = new Set<string>();
+  private sessionId: string;
+  private promptProfiles: Set<string> | null = null;
 
   constructor(
     private readonly adapters: {
@@ -261,7 +269,16 @@ export class Orchestrator {
       output: OutputAdapter;
     },
     private readonly events: OrchestratorEvents,
-  ) {}
+    private readonly deps: { sessions?: SessionStore; catalog?: CatalogPort } = {},
+  ) {
+    this.sessionId = deps.sessions?.current() ?? createSessionId();
+    deps.sessions?.set(this.sessionId);
+  }
+
+  /** 当前会话 ID；UI 不需要自己保存。 */
+  currentSessionId(): string {
+    return this.sessionId;
+  }
 
   getSnapshot(): TurnSnapshot {
     return { ...this.snapshot };
@@ -286,12 +303,48 @@ export class Orchestrator {
    * 便于以后换成 BFF、缓存或权限代理而不改 UI。
    */
   listModels() {
-    return this.adapters.llm.listModels();
+    return (this.deps.catalog ?? this.adapters.llm).listModels();
   }
 
   /** 提示词配置目录查询；理由同上。 */
   listPromptProfiles() {
-    return this.adapters.llm.listPromptProfiles();
+    return (this.deps.catalog ?? this.adapters.llm).listPromptProfiles();
+  }
+
+  /** 拉取提示词配置并缓存 ID 集合，供本轮回退判断。 */
+  async refreshPromptProfiles(): Promise<PromptProfile[]> {
+    const profiles = await this.listPromptProfiles();
+    this.promptProfiles = new Set(profiles.map((profile) => profile.id));
+    return profiles;
+  }
+
+  /**
+   * 判断请求的提示词是否仍存在。
+   *
+   * 纯规则在 contracts；编排器负责缓存目录并返回结构化提示。
+   */
+  resolvePromptProfile(
+    requested: string,
+  ): { profile?: string; stale?: string; notice: Notice | null } {
+    const decision = resolvePromptProfileId(requested, this.promptProfiles);
+    return {
+      ...decision,
+      notice: decision.stale
+        ? {
+            code: "prompt_stale",
+            module: "core",
+            retryable: false,
+            params: { profile: decision.stale },
+          }
+        : null,
+    };
+  }
+
+  /** 新会话：重置回合状态并生成/持久化新 ID。UI 只负责清空视图。 */
+  newSession(): string {
+    this.reset();
+    this.sessionId = this.deps.sessions?.newId() ?? createSessionId();
+    return this.sessionId;
   }
 
   /** 唤醒事件入口：由 input 的 voiceprint_event 或全局热键触发。 */
@@ -325,10 +378,9 @@ export class Orchestrator {
       state: "wakeup",
       text: "",
       emotion: null,
-      audioUrl: null,
+      audioRef: null,
       notice: null,
       degraded: false,
-      modality: input.kind,
     });
 
     // 0) 先做能力预检：模型不支持图片时**一次上传都不该发**。
@@ -338,10 +390,7 @@ export class Orchestrator {
     if (input.kind === "image" && input.modelSupportsImage === false) {
       this.patch({
         state: "degraded",
-        notice:
-          "当前模型不支持图片输入，这张图不会被读取。\n" +
-          "请在面板顶部的模型下拉里换一个标注「可看图」的模型，" +
-          "或在启动器「厂商」页为模型层接入一个视觉模型。",
+        notice: { code: "image_not_supported", module: "core", retryable: false },
         degraded: true,
       });
       return this.getSnapshot();
@@ -352,11 +401,11 @@ export class Orchestrator {
     try {
       const result =
         input.kind === "text"
-          ? await this.adapters.input.submitText(input.text.trim(), options.sessionId)
+          ? await this.adapters.input.submitText(input.text.trim(), options.sessionId ?? this.sessionId)
           : input.kind === "image"
             ? await this.adapters.input.submitImage(
                 { bytes: input.bytes, filename: input.filename, mime: input.mime },
-                options.sessionId,
+                options.sessionId ?? this.sessionId,
               )
             : await this.adapters.input.submitAudio(
                 {
@@ -365,7 +414,7 @@ export class Orchestrator {
                   mime: input.mime,
                   language: input.language,
                 },
-                options.sessionId,
+                options.sessionId ?? this.sessionId,
               );
 
       inputEvent = result.event;
@@ -378,12 +427,12 @@ export class Orchestrator {
 
       if (result.degraded.degraded) {
         // 输入层的降级只存在于响应头（如语音未转写成功），必须显式告知用户
-        this.patch({ degraded: true, notice: degradedNotice("input") });
+        this.patch({ degraded: true, notice: moduleUnavailable("input") });
       }
     } catch (error) {
       this.patch({
         state: "degraded",
-        notice: userFacingError(error),
+        notice: toNotice(error),
         health: { ...this.snapshot.health, input: false },
       });
       return this.getSnapshot();
@@ -401,7 +450,6 @@ export class Orchestrator {
         state: "degraded",
         notice: built.notice,
         degraded: true,
-        modality: input.kind,
       });
       return this.getSnapshot();
     }
@@ -420,7 +468,7 @@ export class Orchestrator {
         {
           eventId: inputEvent.event_id,
           parts: built.parts,
-          sessionId: options.sessionId,
+          sessionId: options.sessionId ?? this.sessionId,
           model: options.model,
           promptProfile: options.promptProfile,
         },
@@ -438,17 +486,14 @@ export class Orchestrator {
         },
       );
     } catch (error) {
-      const notice = userFacingError(error);
-      const retryable = error instanceof UpstreamRejectedError ? error.upstream.retryable : true;
       this.patch({
         state: "degraded",
-        notice,
+        notice: toNotice(error),
         degraded: true,
         health: { ...this.snapshot.health, llm: !(error instanceof UpstreamUnavailableError) },
       });
       // 已流出的部分文本保留，便于用户看到「说到一半」
       if (streamed) this.patch({ text: streamed });
-      void retryable;
       return this.getSnapshot();
     }
 
@@ -486,9 +531,9 @@ export class Orchestrator {
       this.applyOutput(output);
     } catch (error) {
       this.patch({
-        audioUrl: null,
+        audioRef: null,
         degraded: true,
-        notice: userFacingError(error),
+        notice: toNotice(error),
         health: { ...this.snapshot.health, output: false },
       });
     }
@@ -501,7 +546,7 @@ export class Orchestrator {
     if (this.snapshot.state === "talking") {
       this.patch({
         state: this.restingState(),
-        audioUrl: null,
+        audioRef: null,
         // 一轮结束即清除本轮降级提示；模块级不可用由 health 徽标持续表达
         notice: null,
         degraded: false,
@@ -511,7 +556,7 @@ export class Orchestrator {
 
   /** 无音频可播（text_only / text_fallback）时，文本渲染完即回到 default。 */
   notifyTextSettled(): void {
-    if (this.snapshot.state === "talking" && !this.snapshot.audioUrl) {
+    if (this.snapshot.state === "talking" && !this.snapshot.audioRef) {
       this.patch({ state: this.restingState(), notice: null, degraded: false });
     }
   }
@@ -529,8 +574,7 @@ export class Orchestrator {
   }
 
   private applyOutput(output: OutputEvent): void {
-    const audioUrl =
-      output.status === "synthesized" ? this.adapters.output.audioUrl(output.audio_ref) : null;
+    const audioRef = output.status === "synthesized" ? output.audio_ref : null;
     const degraded = output.degraded || output.status === "text_fallback";
     // 渲染类型以语音层为准，但语音层把不认识的 table/json/mixed 回落成 text。
     // 这种情况下保留模型层给出的更具体类型，避免表格/JSON 被降成纯文本。
@@ -544,9 +588,9 @@ export class Orchestrator {
       // 情感标签以 LLM 的 final 为准（见 docs/contracts.md §2.1）；
       // output 的 style.emotion 只是它自己的映射结果，不覆盖上游标签。
       contentType,
-      audioUrl,
+      audioRef,
       degraded,
-      notice: degraded ? "语音暂不可用，本条只显示文字。" : null,
+      notice: degraded ? { code: "audio_unavailable", module: "output", retryable: false } : null,
       health: { ...this.snapshot.health, output: true },
     });
   }
@@ -560,10 +604,4 @@ export class Orchestrator {
 function deriveState(current: UiState, health: ModuleHealth): UiState {
   if (!health.input || !health.llm) return "degraded";
   return current === "degraded" ? "default" : current;
-}
-
-function degradedNotice(module: string): string {
-  if (module === "input") return "语音转写或声纹不可用，已按文字处理。";
-  if (module === "output") return "语音合成降级，本条只显示文字。";
-  return "上游发生降级。";
 }

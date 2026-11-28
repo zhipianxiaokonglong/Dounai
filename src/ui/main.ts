@@ -13,18 +13,17 @@ import {
   LLMAdapter,
   Orchestrator,
   OutputAdapter,
-  createSessionId,
-  isSessionId,
   modelSupportsImage,
-  resolveAudioUrl,
-  resolvePromptProfileId,
   type ModelEntry,
   type TurnSnapshot,
 } from "@dounai/core";
 import { createAvatar, registerAvatar, DEFAULT_AVATAR_ID, type AvatarState } from "../avatar/types.js";
 import { LogoAvatarRenderer } from "../avatar/renderers/logo.js";
 import { loadSettings, saveSettings } from "./settings.js";
+import { formatNotice } from "./notices.js";
 import { createHttpClient } from "./transport.js";
+import { createMediaResolver } from "./media.js";
+import { LocalSessionStore } from "./session-store.js";
 import {
   listenAppEvent,
   mountTrayBridge,
@@ -72,6 +71,11 @@ function must<T extends HTMLElement>(id: string): T {
 const settings = loadSettings();
 const runtime = detectRuntime();
 const endpoints = resolveEndpoints(settings.endpoints);
+const media = createMediaResolver(endpoints);
+
+function audioUrlOf(snapshot: TurnSnapshot): string | null {
+  return media.resolve(snapshot.audioRef);
+}
 
 const adapters = {
   input: new InputAdapter(endpoints.input, createHttpClient()),
@@ -100,7 +104,6 @@ let knownModels: ModelEntry[] = [];
  * （换版本、删了 profile、连了另一台模型层）。提交时若带上一个不存在的 id，
  * 上游会整轮 404，用户表现为"突然发不出消息"。
  */
-let knownPromptProfiles: Set<string> | null = null;
 
 /**
  * 会话 ID（D-01）。
@@ -114,32 +117,18 @@ let knownPromptProfiles: Set<string> | null = null;
  * 输入层（`str | None`）与语音层（`str`，默认空串、最长 128）都不限格式，
  * 但为了让一个 ID 三层通用，这里统一生成 UUID。
  */
-const SESSION_KEY = "dounai.session_id";
+const sessions = new LocalSessionStore();
 
-function loadSessionId(): string {
-  try {
-    const stored = localStorage.getItem(SESSION_KEY);
-    if (stored && isSessionId(stored)) return stored;
-  } catch {
-    // localStorage 不可用时退化为内存会话，不阻断对话
-  }
-  const fresh = createSessionId();
-  try {
-    localStorage.setItem(SESSION_KEY, fresh);
-  } catch {
-    // 同上
-  }
-  return fresh;
-}
-
-let sessionId = loadSessionId();
-
-const orchestrator = new Orchestrator(adapters, {
-  onSnapshot: (snapshot) => {
-    lastSnapshot = snapshot;
-    scheduleRender(snapshot);
+const orchestrator = new Orchestrator(
+  adapters,
+  {
+    onSnapshot: (snapshot) => {
+      lastSnapshot = snapshot;
+      scheduleRender(snapshot);
+    },
   },
-});
+  { sessions },
+);
 
 /* ------------------------------------------------------------------ */
 /* 渲染：合并到单帧                                                    */
@@ -272,14 +261,15 @@ function renderStream(snapshot: TurnSnapshot, text: string): void {
   // textContent 而非 innerHTML：上游文本一律按纯文本渲染，防 XSS
   if (body.textContent !== text) body.textContent = text;
 
-  if (snapshot.state === "talking" && !snapshot.audioUrl) {
+  if (snapshot.state === "talking" && !snapshot.audioRef) {
     currentBubble.classList.add("bubble--streaming");
   } else {
     currentBubble.classList.remove("bubble--streaming");
   }
 
   if (snapshot.contentType === "code") currentBubble.classList.add("bubble--code");
-  if (snapshot.audioUrl) attachReplayButton(currentBubble, snapshot.audioUrl);
+  const audioUrl = audioUrlOf(snapshot);
+  if (audioUrl) attachReplayButton(currentBubble, audioUrl);
 
   el.stream.scrollTop = el.stream.scrollHeight;
 }
@@ -354,7 +344,7 @@ function renderNotice(snapshot: TurnSnapshot): void {
     return;
   }
   el.notice.hidden = false;
-  el.notice.textContent = snapshot.notice;
+  el.notice.textContent = formatNotice(snapshot.notice);
   el.notice.dataset.tone = snapshot.state === "degraded" ? "error" : "warn";
 }
 
@@ -473,7 +463,7 @@ function playAudio(url: string): void {
 
 let lastAudioUrl: string | null = null;
 function syncAudio(snapshot: TurnSnapshot): void {
-  const url = snapshot.audioUrl;
+  const url = audioUrlOf(snapshot);
   // 重播按钮绑定到本回合自己的气泡上，历史消息各自保留入口
   if (url) attachReplayButton(currentBubble, url);
   if (url === lastAudioUrl) return;
@@ -596,14 +586,8 @@ function startNewSession(): void {
   currentBubble = null;
   clearPendingImage();
   el.stream.replaceChildren(el.emptyHint);
-  orchestrator.reset();
-  // 换新会话 ID：否则模型层仍会把新对话接到旧上下文里
-  sessionId = createSessionId();
-  try {
-    localStorage.setItem(SESSION_KEY, sessionId);
-  } catch {
-    // 存不进就只用内存值
-  }
+  // core 负责重置回合状态并更换、持久化会话 ID
+  orchestrator.newSession();
   renderControls(lastSnapshot ?? idleSnapshot());
 }
 
@@ -706,9 +690,7 @@ el.promptSelect.addEventListener("change", () => {
 
 /** 拉取提示词配置列表；失败时静默保留「默认」一项，不影响对话。 */
 async function loadPromptProfiles(): Promise<void> {
-  const profiles = await orchestrator.listPromptProfiles();
-  // D-03：记下"真实存在"的集合，供提交前校验
-  knownPromptProfiles = new Set(profiles.map((profile) => profile.id));
+  const profiles = await orchestrator.refreshPromptProfiles();
   if (profiles.length === 0) {
     el.promptSelect.replaceChildren(new Option("默认人格", ""));
     el.promptSelect.disabled = true;
@@ -726,7 +708,10 @@ async function loadPromptProfiles(): Promise<void> {
   }
   el.promptSelect.disabled = false;
   // 保存的配置已不存在：回到「跟随模型层默认」，而不是悄悄选第一个
-  if (currentPromptProfile && !knownPromptProfiles.has(currentPromptProfile)) {
+  if (
+    currentPromptProfile &&
+    !profiles.some((profile) => profile.id === currentPromptProfile)
+  ) {
     currentPromptProfile = "";
   }
   el.promptSelect.value = currentPromptProfile;
@@ -743,13 +728,15 @@ async function loadPromptProfiles(): Promise<void> {
  * 宁可这轮用默认人格，也不要让整轮 404 失败。
  */
 function resolvePromptProfile(): string | undefined {
-  const decision = resolvePromptProfileId(currentPromptProfile, knownPromptProfiles);
+  const decision = orchestrator.resolvePromptProfile(currentPromptProfile);
   if (decision.stale) {
     currentPromptProfile = "";
     saveSettings({ ...settings, promptProfile: "" });
     el.promptSelect.value = "";
     el.notice.hidden = false;
-    el.notice.textContent = `提示词配置「${decision.stale}」已不存在，本轮改用默认人格。`;
+    el.notice.textContent = decision.notice
+      ? formatNotice(decision.notice)
+      : "提示词配置已不存在，本轮改用默认人格。";
     el.notice.dataset.tone = "warn";
     return undefined;
   }
@@ -835,10 +822,10 @@ async function send(raw: string): Promise<void> {
   try {
     const snapshot = await orchestrator.submit(
       { kind: "text", text },
-      { sessionId, promptProfile: resolvePromptProfile(), model: el.modelSelect.value || undefined },
+      { promptProfile: resolvePromptProfile(), model: el.modelSelect.value || undefined },
     );
     syncAudio(snapshot);
-    if (!snapshot.audioUrl) orchestrator.notifyTextSettled();
+    if (!snapshot.audioRef) orchestrator.notifyTextSettled();
   } finally {
     busy = false;
     if (lastSnapshot) renderControls(lastSnapshot);
@@ -877,10 +864,10 @@ async function sendImage(file: File, caption = ""): Promise<void> {
         // 发图前先查当前模型能力（不支持就不发，避免上游降级成"答非所问"）
         modelSupportsImage: currentModelSupportsImage(),
       },
-      { sessionId, promptProfile: resolvePromptProfile(), model: el.modelSelect.value || undefined },
+      { promptProfile: resolvePromptProfile(), model: el.modelSelect.value || undefined },
     );
     syncAudio(snapshot);
-    if (!snapshot.audioUrl) orchestrator.notifyTextSettled();
+    if (!snapshot.audioRef) orchestrator.notifyTextSettled();
   } catch (error) {
     showLocalError(error);
   } finally {
@@ -942,10 +929,10 @@ async function sendAudio(blob: Blob): Promise<void> {
     const bytes = new Uint8Array(await blob.arrayBuffer());
     const snapshot = await orchestrator.submit(
       { kind: "audio", bytes, filename: "voice.webm", mime: "audio/webm", language: "zh" },
-      { sessionId, promptProfile: resolvePromptProfile(), model: el.modelSelect.value || undefined },
+      { promptProfile: resolvePromptProfile(), model: el.modelSelect.value || undefined },
     );
     syncAudio(snapshot);
-    if (!snapshot.audioUrl) orchestrator.notifyTextSettled();
+    if (!snapshot.audioRef) orchestrator.notifyTextSettled();
   } catch (error) {
     showLocalError(error);
   } finally {
@@ -978,11 +965,10 @@ function idleSnapshot(): TurnSnapshot {
     emotion: null,
     contentType: "text",
     intent: "reply",
-    audioUrl: null,
+    audioRef: null,
     notice: null,
     health: { input: true, llm: true, output: true },
     degraded: false,
-    modality: "text",
   };
 }
 

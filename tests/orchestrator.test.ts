@@ -17,6 +17,11 @@ import {
   UpstreamUnavailableError,
 } from "@dounai/core";
 import type { InputEvent, LLMEvent, OutputEvent } from "@dounai/core";
+import { formatNotice } from "../src/ui/notices.js";
+
+function noticeText(snapshot: TurnSnapshot): string {
+  return snapshot.notice ? formatNotice(snapshot.notice) : "";
+}
 
 function makeInputEvent(overrides: Partial<InputEvent> = {}): InputEvent {
   return {
@@ -119,11 +124,10 @@ describe("Orchestrator 正常链路", () => {
     const snapshot = await orchestrator.submit("今天有点累");
 
     expect(snapshot.text).toBe("我在呢，慢慢说。");
-    expect(snapshot.audioUrl).toBe("http://127.0.0.1:8103/api/v1/audio/x.mp3");
+    expect(snapshot.audioRef).toBe("/api/v1/audio/x.mp3");
     expect(snapshot.emotion).toBe("comfort");
     expect(snapshot.state).toBe("talking");
     expect(snapshot.notice).toBeNull();
-    expect(snapshot.modality).toBe("text");
   });
 
   it("流式 delta 按增量累积，短片段不会覆盖已有文本", async () => {
@@ -175,7 +179,6 @@ describe("Orchestrator 正常链路", () => {
     });
 
     expect(input.submitImage).toHaveBeenCalledTimes(1);
-    expect(snapshot.modality).toBe("image");
     expect(snapshot.text).toBe("我在呢，慢慢说。");
   });
 
@@ -247,7 +250,6 @@ describe("Orchestrator 正常链路", () => {
     for (const part of sent.parts) {
       expect(part.content).not.toMatch(/^http:\/\/127\.0\.0\.1:8101\/v1\/media/);
     }
-    expect(snapshot.modality).toBe("audio");
   });
 
   it("声纹唤醒（voiceprint_event=wakeup）驱动唤醒态", async () => {
@@ -354,7 +356,8 @@ describe("降级：input 不可用", () => {
     });
     const snapshot = await orchestrator.submit("hi");
     expect(snapshot.state).toBe("degraded");
-    expect(snapshot.notice).toContain("输入服务未连接");
+    expect(snapshot.notice?.code).toBe("module_unavailable");
+    expect(noticeText(snapshot)).toContain("输入服务未连接");
     expect(snapshot.health.input).toBe(false);
   });
 
@@ -366,7 +369,8 @@ describe("降级：input 不可用", () => {
     });
     const snapshot = await orchestrator.submit("hi");
     expect(snapshot.state).toBe("degraded");
-    expect(snapshot.notice).toContain("超时");
+    expect(snapshot.notice?.code).toBe("timeout");
+    expect(noticeText(snapshot)).toContain("超时");
   });
 });
 
@@ -383,7 +387,8 @@ describe("降级：LLM 不可用", () => {
     const snapshot = await orchestrator.submit("hi");
     expect(snapshot.state).toBe("degraded");
     expect(snapshot.text).toBe("说到一半");
-    expect(snapshot.notice).toContain("模型服务未连接");
+    expect(snapshot.notice?.code).toBe("module_unavailable");
+    expect(noticeText(snapshot)).toContain("模型服务未连接");
   });
 
   it("无可用模型时给出配置提示", async () => {
@@ -400,7 +405,8 @@ describe("降级：LLM 不可用", () => {
       },
     });
     const snapshot = await orchestrator.submit("hi");
-    expect(snapshot.notice).toContain("还没有可用的模型");
+    expect(snapshot.notice?.code).toBe("upstream_rejected");
+    expect(noticeText(snapshot)).toContain("还没有可用的模型");
   });
 });
 
@@ -413,9 +419,10 @@ describe("降级：output 不可用", () => {
     });
     const snapshot = await orchestrator.submit("hi");
     expect(snapshot.text).toBe("我在呢，慢慢说。");
-    expect(snapshot.audioUrl).toBeNull();
+    expect(snapshot.audioRef).toBeNull();
     expect(snapshot.degraded).toBe(true);
-    expect(snapshot.notice).toContain("语音服务未连接");
+    expect(snapshot.notice?.code).toBe("module_unavailable");
+    expect(noticeText(snapshot)).toContain("语音服务未连接");
   });
 
   it("text_fallback 状态视为降级但保留文本", async () => {
@@ -428,9 +435,10 @@ describe("降级：output 不可用", () => {
     });
     const snapshot = await orchestrator.submit("hi");
     expect(snapshot.text).toBe("我在呢，慢慢说。");
-    expect(snapshot.audioUrl).toBeNull();
+    expect(snapshot.audioRef).toBeNull();
     expect(snapshot.degraded).toBe(true);
-    expect(snapshot.notice).toContain("只显示文字");
+    expect(snapshot.notice?.code).toBe("audio_unavailable");
+    expect(noticeText(snapshot)).toContain("只显示文字");
   });
 });
 
@@ -439,7 +447,7 @@ describe("音画同步", () => {
     const { orchestrator } = makeOrchestrator();
     const snapshot = await orchestrator.submit("hi");
     expect(snapshot.state).toBe("talking");
-    expect(snapshot.audioUrl).not.toBeNull();
+    expect(snapshot.audioRef).not.toBeNull();
 
     orchestrator.notifyAudioEnded();
     expect(orchestrator.getSnapshot().state).toBe("default");

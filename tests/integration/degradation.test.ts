@@ -13,6 +13,7 @@ import {
   OutputAdapter,
 } from "@dounai/core";
 import { Orchestrator, type TurnSnapshot } from "@dounai/core";
+import { formatNotice } from "../../src/ui/notices.js";
 import { pickAvailableModel } from "./helpers.js";
 
 
@@ -82,7 +83,8 @@ describe("单模块不可用", () => {
 
     const snapshot = await orchestrator.submit({ kind: "text", text: "你好" });
     expect(snapshot.state).toBe("degraded");
-    expect(snapshot.notice).toContain("输入服务未连接");
+    expect(snapshot.notice?.code).toBe("module_unavailable");
+    expect(snapshot.notice ? formatNotice(snapshot.notice) : "").toContain("输入服务未连接");
   }, 30_000);
 
   it("llm 不可用：探活失败但不抛异常", async (ctx) => {
@@ -133,7 +135,7 @@ describe("单模块不可用", () => {
     );
     // 文本必须完整保留——这是「output 挂掉不影响对话」的核心断言
     expect(snapshot.text.length).toBeGreaterThan(0);
-    expect(snapshot.audioUrl).toBeNull();
+    expect(snapshot.audioRef).toBeNull();
     expect(snapshot.degraded).toBe(true);
     expect(snapshot.health.output).toBe(false);
   }, 60_000);

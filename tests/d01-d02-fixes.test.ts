@@ -13,6 +13,11 @@ import type {
   LLMAdapter,
   OutputAdapter,
 } from "@dounai/core";
+import { formatNotice } from "../src/ui/notices.js";
+
+function noticeText(snapshot: TurnSnapshot | undefined): string {
+  return snapshot?.notice ? formatNotice(snapshot.notice) : "";
+}
 
 /* ------------------------------------------------------------------ */
 /* 夹具                                                                */
@@ -100,13 +105,14 @@ describe("D-01 会话标识", () => {
     expect(Object.keys(sent)).not.toContain("metadata");
   });
 
-  it("不传 sessionId 时也不会伪造一个空会话", async () => {
+  it("不传 sessionId 时使用编排器持有的会话 ID", async () => {
     const { orchestrator, llm } = makeOrchestrator();
     await orchestrator.submit({ kind: "text", text: "第一句" });
 
     const call = vi.mocked(llm.runTurn).mock.calls[0];
     const sent = call![0];
-    expect(sent.sessionId).toBeUndefined();
+    expect(sent.sessionId).toBe(orchestrator.currentSessionId());
+    expect(sent.sessionId).toMatch(/^[0-9a-f-]{36}$/i);
   });
 });
 
@@ -189,10 +195,11 @@ describe("D-02 内容分区", () => {
 
     const last = snapshots[snapshots.length - 1];
     expect(last?.state).toBe("degraded");
-    expect(last?.notice).toContain("语音转写不可用");
+    expect(last?.notice?.code).toBe("asr_unavailable");
+    expect(noticeText(last)).toContain("语音转写不可用");
   });
 
-  it("asr_status=completed 但文本为空时也按不可用处理", async () => {
+  it("asr_status=completed 但文本为空时按 empty 处理（不冒充可用文本）", async () => {
     const { orchestrator, snapshots, llm } = makeOrchestrator({
       submitAudio: vi.fn().mockResolvedValue({
         event: makeInputEvent({
@@ -212,7 +219,8 @@ describe("D-02 内容分区", () => {
     await orchestrator.submit({ kind: "audio", bytes: new Uint8Array([1]), mime: "audio/webm" });
     expect(vi.mocked(llm.runTurn)).not.toHaveBeenCalled();
     const last = snapshots[snapshots.length - 1];
-    expect(last?.notice).toContain("语音转写不可用");
+    expect(last?.notice?.code).toBe("asr_empty");
+    expect(noticeText(last)).toContain("没有听到语音内容");
   });
 });
 
@@ -241,7 +249,9 @@ describe("图像体积保护", () => {
     await orchestrator.submit({ kind: "image", bytes: big, filename: "big.png", mime: "image/png" });
 
     expect(vi.mocked(llm.runTurn)).not.toHaveBeenCalled();
-    const notice = snapshots[snapshots.length - 1]?.notice ?? "";
+    const last = snapshots[snapshots.length - 1];
+    expect(last?.notice?.code).toBe("image_too_large");
+    const notice = noticeText(last);
     expect(notice).toContain("图片太大");
     expect(notice).toContain("MB");
     // 必须说清"没自动压缩"的原因，避免用户以为功能坏了
@@ -290,7 +300,9 @@ describe("asr_status 语义区分（对齐输入层 4 值枚举）", () => {
     await orchestrator.submit({ kind: "audio", bytes: new Uint8Array([1]), mime: "audio/webm" });
 
     expect(vi.mocked(llm.runTurn)).not.toHaveBeenCalled();
-    const notice = snapshots[snapshots.length - 1]?.notice ?? "";
+    const last = snapshots[snapshots.length - 1];
+    expect(last?.notice?.code).toBe("asr_empty");
+    const notice = noticeText(last);
     expect(notice).toContain("没有听到语音内容");
     // 关键反向断言：不能把"没说话"说成"转写能力不可用"
     expect(notice).not.toContain("配置带转写能力的厂商");
@@ -301,7 +313,9 @@ describe("asr_status 语义区分（对齐输入层 4 值枚举）", () => {
     await orchestrator.submit({ kind: "audio", bytes: new Uint8Array([1]), mime: "audio/webm" });
 
     expect(vi.mocked(llm.runTurn)).not.toHaveBeenCalled();
-    const notice = snapshots[snapshots.length - 1]?.notice ?? "";
+    const last = snapshots[snapshots.length - 1];
+    expect(last?.notice?.code).toBe("asr_unavailable");
+    const notice = noticeText(last);
     expect(notice).toContain("语音转写不可用");
     expect(notice).toContain("配置带转写能力的厂商");
   });
@@ -311,8 +325,8 @@ describe("asr_status 语义区分（对齐输入层 4 值枚举）", () => {
     await orchestrator.submit({ kind: "audio", bytes: new Uint8Array([1]), mime: "audio/webm" });
 
     expect(vi.mocked(llm.runTurn)).not.toHaveBeenCalled();
-    const notice = snapshots[snapshots.length - 1]?.notice ?? "";
-    expect(notice.length).toBeGreaterThan(0);
+    const notice = snapshots[snapshots.length - 1]?.notice ?? null;
+    expect(notice?.code).toBe("asr_empty");
   });
 });
 
