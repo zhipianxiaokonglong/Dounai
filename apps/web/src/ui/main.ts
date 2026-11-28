@@ -20,6 +20,8 @@ import {
 import { createAvatar, registerAvatar, DEFAULT_AVATAR_ID, type AvatarState } from "../avatar/types.js";
 import { AvatarBus } from "../avatar/bus.js";
 import { DomAvatarOutput } from "../avatar/output/dom.js";
+import { LveOutput } from "../avatar/output/lve.js";
+import { createAudioEnvelope } from "../audio/envelope.js";
 import { LogoAvatarRenderer } from "../avatar/renderers/logo.js";
 import { loadSettings, saveSettings } from "./settings.js";
 import { formatNotice } from "./notices.js";
@@ -192,9 +194,12 @@ function render(snapshot: TurnSnapshot, text: string): void {
   avatarBus?.send({
     type: "emotion",
     emotion: snapshot.emotion,
-    intensity: 1,
+    intensity: snapshot.intensity ?? 1,
     at: Date.now(),
   });
+  if (snapshot.prosody.length > 0) {
+    avatarBus?.send({ type: "prosody", anchors: snapshot.prosody, at: Date.now() });
+  }
 
   el.app.dataset.state = snapshot.state;
   renderBadge(snapshot);
@@ -447,9 +452,16 @@ if (avatar) {
     surface: settings.theme.surface,
     dark: window.matchMedia("(prefers-color-scheme: dark)").matches,
   });
-  avatarBus = new AvatarBus([new DomAvatarOutput(avatar, el.avatarHost, avatarCtx)]);
+  avatarBus = new AvatarBus([
+    ...(settings.avatarDriver === "lve" ? [new LveOutput()] : []),
+    new DomAvatarOutput(avatar, el.avatarHost, avatarCtx),
+  ]);
   // 连接失败不阻塞 UI：初始状态会先排队，成功后补发。
-  void avatarBus.connect({ driverId: avatar.id });
+  void avatarBus.connect({
+    driverId: settings.avatarDriver,
+    modelId: settings.lveModelId || undefined,
+    options: { url: settings.lveUrl, connectTimeoutMs: 2_000 },
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -457,6 +469,7 @@ if (avatar) {
 /* ------------------------------------------------------------------ */
 
 let levelRaf = 0;
+const voiceEnvelope = createAudioEnvelope(el.voice);
 
 /**
  * 口型是**预留表现层**，当前不参与声音链路。
@@ -473,12 +486,16 @@ function startSpeakingLoop(): void {
   if (levelRaf) return;
   // 重播/恢复时 audioTime 会回到 0，先清掉旧时钟。
   avatarBus?.resetSpeechClock();
+  void voiceEnvelope?.resume();
   const started = performance.now();
   const tick = (): void => {
     const t = (performance.now() - started) / 1000;
+    const level = voiceEnvelope
+      ? voiceEnvelope.level()
+      : 0.18 + 0.18 * (0.5 + 0.5 * Math.sin(t * 14));
     avatarBus?.send({
       type: "speech",
-      level: 0.18 + 0.18 * (0.5 + 0.5 * Math.sin(t * 14)),
+      level,
       audioTime: Number.isFinite(el.voice.currentTime) ? el.voice.currentTime : 0,
     });
     levelRaf = requestAnimationFrame(tick);
@@ -1048,6 +1065,8 @@ function idleSnapshot(): TurnSnapshot {
     notice: null,
     health: { input: true, llm: true, output: true },
     degraded: false,
+    intensity: null,
+    prosody: [],
   };
 }
 

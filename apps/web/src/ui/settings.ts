@@ -13,6 +13,12 @@ export interface DounaiSettings {
   };
   /** 形象渲染器 id；见 src/avatar/types.ts */
   avatarRenderer: string;
+  /** 形象输出驱动：内置 logo / Live2DViewerEX */
+  avatarDriver: "logo" | "lve";
+  /** LVE 本地 WebSocket 地址 */
+  lveUrl: string;
+  /** LVE 模型 id；留空表示不主动切换 */
+  lveModelId: string;
   /** 默认模型 id；留空表示由上游决定 */
   model: string;
   /** 提示词配置 id；留空表示用模型层默认（空字符串是合法值） */
@@ -40,6 +46,9 @@ export const DEFAULT_SETTINGS: DounaiSettings = {
     output: "http://127.0.0.1:8103",
   },
   avatarRenderer: "logo",
+  avatarDriver: "logo",
+  lveUrl: "ws://127.0.0.1:10086/app0",
+  lveModelId: "",
   model: "",
   promptProfile: "",
   outputDevice: "",

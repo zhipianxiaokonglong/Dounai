@@ -11,7 +11,7 @@ Dounai shell
 ├─ 窗口 / 托盘 / 热键
 └─ AvatarOutput
    ├─ DomAvatarOutput（内置 logo）
-   ├─ LveOutput（Phase 2）
+   ├─ LveOutput（Phase 2 实验）
    ├─ VtsOutput（Phase 4）
    └─ WebLive2DOutput（Phase 4）
 ```

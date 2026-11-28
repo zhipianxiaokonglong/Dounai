@@ -81,6 +81,35 @@
 
       <section class="card">
         <div class="card-head">
+          <h2>形象输出</h2>
+          <span class="subtle">Live2D 是 shell 的形象层，不是上游服务。</span>
+        </div>
+
+        <label class="field">
+          <span>驱动</span>
+          <select id="avatar-driver">
+            <option value="logo">内置 Logo</option>
+            <option value="lve">Live2DViewerEX（实验）</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>LVE WebSocket</span>
+          <input id="lve-url" type="text" placeholder="ws://127.0.0.1:10086/app0" />
+        </label>
+
+        <label class="field">
+          <span>LVE 模型 ID（可留空）</span>
+          <input id="lve-model" type="text" placeholder="model id" />
+        </label>
+
+        <p class="hint" id="avatar-note">
+          协议仍在 Phase 0 探测；LVE 未连接时自动回退内置 Logo。修改后重开悬浮窗生效。
+        </p>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
           <h2>桌面</h2>
         </div>
 

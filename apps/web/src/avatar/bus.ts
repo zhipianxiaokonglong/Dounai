@@ -39,6 +39,7 @@ export class AvatarBus {
   private lastEmotion: { emotion: Emotion | null; intensity: number } | null = null;
   private lastSpeechAt = Number.NEGATIVE_INFINITY;
   private lastAudioTime = Number.NEGATIVE_INFINITY;
+  private lastProsodyKey: string | null = null;
 
   constructor(
     private readonly outputs: AvatarOutput[],
@@ -58,6 +59,7 @@ export class AvatarBus {
     this.lastEmotion = null;
     this.lastSpeechAt = Number.NEGATIVE_INFINITY;
     this.lastAudioTime = Number.NEGATIVE_INFINITY;
+    this.lastProsodyKey = null;
 
     for (let index = 0; index < this.outputs.length; index += 1) {
       const output = this.outputs[index];
@@ -141,6 +143,10 @@ export class AvatarBus {
     this.unsubscribe?.();
     this.unsubscribe = null;
     this.connected = false;
+    // 新 driver 需要重新接收当前状态，不能被上一轮的“已发送”去重挡住。
+    this.lastState = null;
+    this.lastEmotion = null;
+    this.lastProsodyKey = null;
     for (let offset = 1; offset <= this.outputs.length; offset += 1) {
       const index = (failed + offset) % this.outputs.length;
       const output = this.outputs[index];
@@ -182,6 +188,12 @@ export class AvatarBus {
         if (at - this.lastSpeechAt < 1000 / maxRateHz) return false;
         this.lastSpeechAt = at;
         this.lastAudioTime = event.audioTime;
+        return true;
+      }
+      case "prosody": {
+        const key = JSON.stringify(event.anchors);
+        if (this.lastProsodyKey === key) return false;
+        this.lastProsodyKey = key;
         return true;
       }
       default:

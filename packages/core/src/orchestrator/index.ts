@@ -69,6 +69,10 @@ export interface TurnSnapshot {
   health: ModuleHealth;
   /** 本轮是否发生过降级 */
   degraded: boolean;
+  /** 上游可选的情感强度 0..1；没有时 null */
+  intensity: number | null;
+  /** 上游可选的段落级韵律锚点 */
+  prosody: SpeechAnchor[];
 }
 
 /**
@@ -254,6 +258,8 @@ const IDLE_SNAPSHOT: TurnSnapshot = {
   // 真正的不可用由 probe() 的结果覆盖（见 docs/architecture.md §6）。
   health: { input: true, llm: true, output: true },
   degraded: false,
+  intensity: null,
+  prosody: [],
 };
 
 export class Orchestrator {
@@ -381,6 +387,8 @@ export class Orchestrator {
       audioRef: null,
       notice: null,
       degraded: false,
+      intensity: null,
+      prosody: [],
     });
 
     // 0) 先做能力预检：模型不支持图片时**一次上传都不该发**。
@@ -509,6 +517,9 @@ export class Orchestrator {
       emotion: finalEvent.tags.emotion,
       contentType: finalEvent.tags.type,
       intent: finalEvent.tags.intent,
+      intensity:
+        typeof finalEvent.tags.intensity === "number" ? finalEvent.tags.intensity : null,
+      prosody: finalEvent.tags.prosody ?? [],
       state: "talking",
     });
 

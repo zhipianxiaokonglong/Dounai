@@ -46,6 +46,36 @@ LVE `release_notes.en.txt` 提到：
 
 这些只能证明“可能存在”，不能替代实时抓帧。
 
+### 2.1 从 ExApiLib 反射得到的消息 id
+
+通过 .NET 反射读取 `PavoStudio.ExApi.Msg` 常量：
+
+| 常量 | 值 |
+|---|---|
+| `ShowTextBubble` | 11000 |
+| `SetBackground` | 12000 |
+| `Set360Background` | 12100 |
+| `SetModel` | 13000 |
+| `RemoveModel` | 13100 |
+| `StartMotion` | 13200 |
+| `SetExpression` | 13300 |
+| `NextExpression` | 13301 |
+| `ClearExpression` | 13302 |
+| `SetPosition` | 13400 |
+| `SetEffect` | 14000 |
+| `AddEffect` | 14100 |
+| `RemoveEffect` | 14200 |
+| `SyncResourceMonitor` | 20000 |
+| `RegisterModelEventListener` | 10000 |
+| `OnModelEvent` | 10002 |
+
+`ExClient.defaultPort = 10086`；`ExClient.Start(port, autoReconnect, keyValues)` 与
+`ExClient.Send(string)` 是公开入口。`ModelEntity` 字段：`id / file / mtn / expId / type /
+layer / posX / posY`。
+
+`LveOutput` 目前按 `{ msg, data }` 发送，`data` 使用 `ModelEntity` 的 `id/mtn/expId` 字段；
+实时抓帧后需确认外层是否还包含 `token/subType`。
+
 ## 3. 尚未确认
 
 - [ ] 连接路径是 `/app0`、`/app1` 还是实例编号规则。

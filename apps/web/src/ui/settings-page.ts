@@ -30,6 +30,9 @@ const el = {
   audioVolume: must<HTMLInputElement>("audio-volume"),
   volumeValue: must<HTMLOutputElement>("volume-value"),
   testAudio: must<HTMLButtonElement>("test-audio"),
+  avatarDriver: must<HTMLSelectElement>("avatar-driver"),
+  lveUrl: must<HTMLInputElement>("lve-url"),
+  lveModel: must<HTMLInputElement>("lve-model"),
   dnd: must<HTMLInputElement>("dnd"),
   alwaysTop: must<HTMLInputElement>("always-top"),
   note: must<HTMLElement>("page-note"),
@@ -115,6 +118,24 @@ async function applyAudio(): Promise<void> {
   await broadcastAudio();
   setNote(currentDevice ? "音频设置已应用到悬浮窗。" : "已恢复系统默认输出。", "ok");
 }
+
+function loadAvatarSettings(): void {
+  el.avatarDriver.value = settings.avatarDriver === "lve" ? "lve" : "logo";
+  el.lveUrl.value = settings.lveUrl ?? "";
+  el.lveModel.value = settings.lveModelId ?? "";
+}
+
+function saveAvatarSettings(): void {
+  settings.avatarDriver = el.avatarDriver.value === "lve" ? "lve" : "logo";
+  settings.lveUrl = el.lveUrl.value.trim();
+  settings.lveModelId = el.lveModel.value.trim();
+  saveSettings(settings);
+  setNote("形象输出设置已保存；重开悬浮窗后生效。", "ok");
+}
+
+el.avatarDriver.addEventListener("change", saveAvatarSettings);
+el.lveUrl.addEventListener("change", saveAvatarSettings);
+el.lveModel.addEventListener("change", saveAvatarSettings);
 
 el.audioDevice.addEventListener("change", () => {
   currentDevice = el.audioDevice.value;
@@ -253,6 +274,7 @@ el.endpointOutput.textContent = settings.endpoints.output;
 el.refresh.addEventListener("click", () => void refreshStatus());
 
 renderVolume(currentVolume);
+loadAvatarSettings();
 void loadAudioDevices();
 void loadDesktopSettings();
 void refreshStatus();

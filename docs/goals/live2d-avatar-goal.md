@@ -44,42 +44,46 @@
 - [x] `FakeAvatarOutput` 测试替身
 - [x] `AvatarBus`：状态/情绪去重、speech 30 Hz 节流、过期帧丢弃、fallback
 - [x] `main.ts` 改用 AvatarBus，logo 行为保持不变
-- [x] `avatar-output` / `avatar-bus` 单测（8 个新用例）
+- [x] `avatar-output` / `avatar-bus` 单测（9 个新用例）
 - [x] `docs/avatar-protocol.md`
-- [ ] 设置页“形象输出”占位（Phase 2 与 LVE 配置一起做）
+- [x] 设置页「形象输出」：logo / LVE、WebSocket 地址、模型 id
 
 ### Phase 2：LVE MVP
 
 - [ ] 自动发现 LVE 安装目录 / `app_port`
-- [ ] WebSocket 连接、握手、能力探测
-- [ ] 模型列表 / 当前模型 / `SetModel`
-- [ ] 情绪 → 表情/动作映射（可配置）
-- [ ] 状态映射 `default/wakeup/thinking/talking/emotion/degraded`
-- [ ] 健康检查、断线重连、错误提示与 logo 回退
-- [ ] 设置页：形象输出、LVE 配置、测试连接、能力展示
-- [ ] CSP / Rust WS 桥（仅在 WebView 直连失败时）
+- [x] WebSocket 连接与消息映射脚手架（基于 ExApiLib 的 msg id）
+- [ ] 实时握手 / 能力探测（需 LVE 运行）
+- [x] 模型 `SetModel`
+- [x] 情绪 → `SetExpression` / `ClearExpression`（可配置）
+- [x] 状态 → `StartMotion`（可配置）
+- [x] 健康检查与 logo 回退
+- [ ] 断线自动重连（当前依赖重开悬浮窗）
+- [x] 设置页：形象输出、LVE 地址、模型 id
+- [ ] 设置页“测试连接 / 能力展示”
+- [x] CSP 放行 `ws://127.0.0.1:*`
+- [ ] Rust WS 桥（仅在 WebView 直连失败时）
 
 ### Phase 3：真实口型与情绪时间轴
 
-- [ ] Web Audio 包络（不接管 `<audio>` 输出）
-- [ ] 30 Hz `speech` 事件带 `audioTime`
-- [ ] logo 改用真实包络
+- [x] Web Audio 包络（`captureStream` + AnalyserNode，不接管 `<audio>`）
+- [x] 30 Hz `speech` 事件带 `audioTime`
+- [x] logo 改用真实包络，失败回退正弦
 - [ ] LVE 参数注入（若 Phase 0 证明可行）
-- [ ] `intensity/prosody` 暴露给形象层
+- [x] `intensity/prosody` 暴露给形象层
 - [ ] 音频模式 `local` / `viewer`（默认 local，禁止双声）
 
 ### Phase 4：第二个厂商
 
 - [ ] 内置 Web Live2D（优先）
-- [ ] VTube Studio（公开 WebSocket API）
+- [x] VTube Studio driver 脚手架（公开 WebSocket API，未实时验证）
 - [ ] VSeeFace / VMC（Rust OSC/UDP 桥）
-- [ ] 至少两个 driver 共用同一 `AvatarOutput` / `AvatarEvent`
+- [x] 两个 driver（Dom + LVE）共用同一 `AvatarOutput` / `AvatarEvent`
 
 ### Phase 5：发布与文档
 
-- [ ] `docs/avatar-live2d.md`
-- [ ] `docs/avatar-protocol.md`
-- [ ] `docs/avatar-vendor-matrix.md`
+- [x] `docs/avatar-live2d.md`
+- [x] `docs/avatar-protocol.md`
+- [x] `docs/avatar-vendor-matrix.md`
 - [ ] 安装包 / 启动器模型 pack 描述
 - [ ] 许可证 / ToS / 回滚说明
 
@@ -98,9 +102,10 @@
 
 ## 当前下一步
 
-1. 用户在需要时启动 Live2DViewerEX，完成 Phase 0 实时握手/命令探测。
-2. 根据探测结论实现 `LveOutput`（Phase 2），先只做状态 + 情绪 + 表情/动作。
-3. Phase 2 完成后再做真实音频包络（Phase 3）。
+1. 启动 Live2DViewerEX，完成 Phase 0 实时握手/命令探测，确认消息字段与端口。
+2. 根据实测修正 `LveOutput` 的 `SetModel / SetExpression / StartMotion` 字段与重连。
+3. 若 Phase 0 证明参数注入，再实现 LVE 口型；否则 UI 明确标注 `lipSync=none`。
+4. 安装第二个 viewer（VTS / VMC）后再做 Phase 4 实时验证。
 
 ## 命令
 
