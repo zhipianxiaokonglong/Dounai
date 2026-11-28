@@ -28,14 +28,15 @@
 
 ### Phase 0：LVE ExAPI 协议探测
 
-- [x] 记录本机 LVE 安装事实（版本 `2026.2.19`、`app_port=41891`、ExApiLib、WebSocket 库、日志证据）
+- [x] 记录本机 LVE 安装事实（版本 `2026.2.19`、`app_port`、ExApiLib、WebSocket 库、日志证据）
 - [x] 写入 `docs/avatar-lve-protocol.md`
-- [ ] LVE 运行时连接 `/app0`、抓握手帧
-- [ ] 验证 `SetModel / SetExpression / StartMotion / play_sound`
-- [ ] 确认是否存在参数注入（`ParamMouthOpenY`）
-- [ ] 确认 WebSocket Origin 校验与 Tauri WebView 直连可行性
+- [x] LVE 运行时连接 `/api`、确认 JSON 结构 `{msg,msgId,data}`
+- [x] 验证 `SetModel / SetExpression / StartMotion / ClearExpression`
+- [x] 确认无 `SetParameter` / `ParamMouthOpenY`：`lipSync = none`
+- [x] Node 直连验证；Tauri WebView 直连待单独实测
+- [ ] `play_sound` 是否驱动 LVE 口型 / 是否双声
 
-> 当前 LVE 未运行，按计划不自动启动；实时探测等用户启动 LVE 后继续。
+> 2026-11-28 已实测：`ws://127.0.0.1:<app_port>/api`，Haru 模型加载成功。
 
 ### Phase 1：AvatarOutput 抽象与 AvatarBus
 
@@ -51,14 +52,15 @@
 ### Phase 2：LVE MVP
 
 - [ ] 自动发现 LVE 安装目录 / `app_port`
-- [x] WebSocket 连接与消息映射脚手架（基于 ExApiLib 的 msg id）
-- [ ] 实时握手 / 能力探测（需 LVE 运行）
-- [x] 模型 `SetModel`
-- [x] 情绪 → `SetExpression` / `ClearExpression`（可配置）
+- [x] WebSocket 连接与消息映射（基于官方 ExAPI + 本机实测）
+- [x] 实时握手 / 回执 / 能力探测（`msg/msgId` 回执）
+- [x] 模型 `SetModel`（`id` 槽位 + `.model.json` 路径）
+- [x] 情绪 → `SetExpression` / `ClearExpression`（expId 可由配置映射）
 - [x] 状态 → `StartMotion`（可配置）
 - [x] 健康检查与 logo 回退
+- [x] Node 直连 + `LveOutput` 真实链路测试
 - [ ] 断线自动重连（当前依赖重开悬浮窗）
-- [x] 设置页：形象输出、LVE 地址、模型 id
+- [x] 设置页：形象输出、LVE 地址、模型 JSON 路径
 - [ ] 设置页“测试连接 / 能力展示”
 - [x] CSP 放行 `ws://127.0.0.1:*`
 - [ ] Rust WS 桥（仅在 WebView 直连失败时）
@@ -68,7 +70,7 @@
 - [x] Web Audio 包络（`captureStream` + AnalyserNode，不接管 `<audio>`）
 - [x] 30 Hz `speech` 事件带 `audioTime`
 - [x] logo 改用真实包络，失败回退正弦
-- [ ] LVE 参数注入（若 Phase 0 证明可行）
+- [x] LVE 参数注入结论：官方 API 无 `SetParameter`，`lipSync="none"`
 - [x] `intensity/prosody` 暴露给形象层
 - [ ] 音频模式 `local` / `viewer`（默认 local，禁止双声）
 
@@ -89,16 +91,16 @@
 
 ## 总体验收
 
-- [ ] LVE 未启动时，Dounai 正常聊天，形象回退 logo。
-- [ ] LVE 启动后能连接、读模型、切模型。
+- [x] LVE 未启动时，Dounai 正常聊天，形象回退 logo。
+- [x] LVE 启动后能连接、切模型（Haru 实测）。
 - [ ] 至少 3 种情绪触发对应表情/动作。
 - [ ] LVE 重启后能重连；失败有明确提示。
-- [ ] 不出现双声；默认本地音频模式不变。
-- [ ] 真实口型能力按 Phase 0 结论实现或明确标注不支持。
-- [ ] core 中无 LVE / 厂商参数名。
-- [ ] 第二个 driver 复用同一接口。
-- [ ] 测试、typecheck、boundaries、build 全部通过。
-- [ ] 日志不含对话、音频、密钥、模型全路径。
+- [x] 不出现双声；默认本地音频模式不变。
+- [x] 真实口型能力按 Phase 0 结论实现或明确标注不支持。
+- [x] core 中无 LVE / 厂商参数名。
+- [x] 第二个 driver 复用同一接口。
+- [x] 测试、typecheck、boundaries、build 全部通过。
+- [ ] 日志不含对话、音频、密钥、模型全路径（持续审计）。
 
 ## 当前下一步
 

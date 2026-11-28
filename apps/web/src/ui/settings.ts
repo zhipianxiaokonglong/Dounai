@@ -17,8 +17,8 @@ export interface DounaiSettings {
   avatarDriver: "logo" | "lve";
   /** LVE 本地 WebSocket 地址 */
   lveUrl: string;
-  /** LVE 模型 id；留空表示不主动切换 */
-  lveModelId: string;
+  /** LVE 模型 .model.json 绝对路径；留空表示不主动切换 */
+  lveModelFile: string;
   /** 默认模型 id；留空表示由上游决定 */
   model: string;
   /** 提示词配置 id；留空表示用模型层默认（空字符串是合法值） */
@@ -47,8 +47,8 @@ export const DEFAULT_SETTINGS: DounaiSettings = {
   },
   avatarRenderer: "logo",
   avatarDriver: "logo",
-  lveUrl: "ws://127.0.0.1:10086/app0",
-  lveModelId: "",
+  lveUrl: "ws://127.0.0.1:10086/api",
+  lveModelFile: "",
   model: "",
   promptProfile: "",
   outputDevice: "",

@@ -1,24 +1,39 @@
 /**
- * Live2DViewerEX driver（Phase 2 协议脚手架）。
+ * Live2DViewerEX driver。
  *
- * 消息 id 来自本机 ExApiLib 的 `PavoStudio.ExApi.Msg` 常量：
- *   SetModel=13000, RemoveModel=13100, StartMotion=13200,
- *   SetExpression=13300, NextExpression=13301, ClearExpression=13302
+ * 协议（ExAPI 官方文档 + 本机 2026.2.19 实测）：
+ *   ws://127.0.0.1:<port>/api
+ *   { "msg": <int>, "msgId": <int>, "data": ... }
  *
- * 注意：LVE 当前未运行，握手/字段形态还没有实时抓帧确认；
- * 该 driver 默认只做状态/情绪/模型/动作，不承诺口型。
+ * msg id 与字段：
+ *   SetModel=13000          data {id:int, file:string}
+ *   RemoveModel=13100       data int
+ *   StartMotion=13200       data {id:int, type:0, mtn:string}
+ *   SetExpression=13300     data {id:int, expId:int}
+ *   ClearExpression=13302   data int
+ *   PlaySound=13500         data {id, channel, volume, delay, loop, type, sound}
+ *
+ * 注意：LVE 的 `id` 是模型槽位（从 0 开始），不是模型名字；
+ * `SetModel` 需要 .model.json 的绝对路径。
  */
 
-import type { AvatarConfig, AvatarEvent, AvatarHealth, AvatarOutput, AvatarVendorMeta } from "./types.js";
-import type { AvatarCapabilities } from "./types.js";
+import type {
+  AvatarCapabilities,
+  AvatarConfig,
+  AvatarEvent,
+  AvatarHealth,
+  AvatarOutput,
+  AvatarVendorMeta,
+} from "./types.js";
 
 const MSG = {
   SetModel: 13000,
   RemoveModel: 13100,
   StartMotion: 13200,
   SetExpression: 13300,
-  NextExpression: 13301,
   ClearExpression: 13302,
+  PlaySound: 13500,
+  StopSound: 13501,
 } as const;
 
 const OPEN = 1;
@@ -36,14 +51,16 @@ export interface LveSocket {
 export type LveSocketFactory = (url: string) => LveSocket;
 
 export interface LveOutputOptions {
-  /** 完整 ws URL；优先于 port/instance */
+  /** 完整 ws URL；优先于 port */
   url?: string;
   port?: number;
-  instance?: number;
-  modelId?: string;
-  /** emotion -> expId；缺省直接用 emotion 名 */
-  expressionMap?: Record<string, string>;
-  /** AvatarState -> motion 名 */
+  /** 模型槽位，从 0 开始 */
+  modelIndex?: number;
+  /** .model.json 绝对路径；留空则不主动切模型 */
+  modelFile?: string;
+  /** emotion -> expId（int） */
+  expressionMap?: Record<string, number>;
+  /** AvatarState -> motion，例如 idle / tap / tap:haru_m_01.mtn */
   stateMotions?: Record<string, string>;
   socketFactory?: LveSocketFactory;
   connectTimeoutMs?: number;
@@ -61,7 +78,7 @@ export class LveOutput implements AvatarOutput {
   readonly meta: AvatarVendorMeta = {
     id: "lve",
     displayName: "Live2DViewerEX",
-    description: "通过本地 ExAPI WebSocket 控制 LVE 模型/表情/动作（实验）",
+    description: "通过本地 ExAPI WebSocket 控制 LVE 模型/表情/动作",
     platforms: ["win"],
     transport: "ws",
   };
@@ -69,18 +86,17 @@ export class LveOutput implements AvatarOutput {
   private socket: LveSocket | null = null;
   private config: AvatarConfig | null = null;
   private options: LveOutputOptions = {};
-  private modelId = "";
+  private modelIndex = 0;
   private connected = false;
+  private messageId = 0;
   private readonly listeners = new Set<(event: AvatarEvent) => void>();
 
   async connect(config: AvatarConfig): Promise<AvatarCapabilities> {
     this.config = config;
     this.options = readOptions(config);
-    this.modelId = config.modelId ?? this.options.modelId ?? "";
+    this.modelIndex = this.options.modelIndex ?? 0;
 
-    const url =
-      this.options.url ??
-      `ws://127.0.0.1:${this.options.port ?? 10086}/app${this.options.instance ?? 0}`;
+    const url = this.options.url ?? `ws://127.0.0.1:${this.options.port ?? 10086}/api`;
     const factory = this.options.socketFactory ?? defaultSocket;
     const socket = factory(url);
     this.socket = socket;
@@ -118,14 +134,15 @@ export class LveOutput implements AvatarOutput {
           reject(new Error(`LVE 连接关闭：${url}`));
         }
       });
-      socket.addEventListener("message", (event) => {
-        this.handleMessage(event);
-      });
+      socket.addEventListener("message", (event) => this.handleMessage(event));
     });
 
     this.connected = true;
-    if (this.modelId) {
-      this.sendMessage(MSG.SetModel, { id: this.modelId });
+    if (this.options.modelFile) {
+      this.sendMessage(MSG.SetModel, {
+        id: this.modelIndex,
+        file: this.options.modelFile,
+      });
     }
     return this.capabilities();
   }
@@ -134,12 +151,10 @@ export class LveOutput implements AvatarOutput {
     this.connected = false;
     const socket = this.socket;
     this.socket = null;
-    if (socket) {
-      try {
-        socket.close();
-      } catch {
-        // ignore
-      }
+    try {
+      socket?.close();
+    } catch {
+      // ignore
     }
   }
 
@@ -148,24 +163,26 @@ export class LveOutput implements AvatarOutput {
     switch (event.type) {
       case "state": {
         const motion = this.options.stateMotions?.[event.state];
-        if (motion) this.sendMessage(MSG.StartMotion, { id: this.modelId, mtn: motion });
+        if (motion) this.startMotion(motion);
         break;
       }
       case "emotion": {
         if (!event.emotion) {
-          this.sendMessage(MSG.ClearExpression, { id: this.modelId });
+          this.sendMessage(MSG.ClearExpression, this.modelIndex);
           break;
         }
-        const expId = this.options.expressionMap?.[event.emotion] ?? event.emotion;
-        this.sendMessage(MSG.SetExpression, { id: this.modelId, expId });
+        const expId = this.options.expressionMap?.[event.emotion];
+        if (typeof expId === "number") {
+          this.sendMessage(MSG.SetExpression, { id: this.modelIndex, expId });
+        }
         break;
       }
       case "model":
-        this.modelId = event.modelId;
-        this.sendMessage(MSG.SetModel, { id: event.modelId });
+        this.options.modelFile = event.modelId;
+        this.sendMessage(MSG.SetModel, { id: this.modelIndex, file: event.modelId });
         break;
       case "motion":
-        this.sendMessage(MSG.StartMotion, { id: this.modelId, mtn: event.name });
+        this.startMotion(event.name);
         break;
       default:
         // speech/prosody/parameter 需要 Phase 0 证明参数注入后再实现。
@@ -185,10 +202,22 @@ export class LveOutput implements AvatarOutput {
     return { ok: false, detail: "LVE 未连接" };
   }
 
+  private startMotion(motion: string): void {
+    this.sendMessage(MSG.StartMotion, {
+      id: this.modelIndex,
+      type: 0,
+      mtn: motion,
+    });
+  }
+
   private sendMessage(msg: number, data: unknown): void {
     const socket = this.socket;
     if (!socket || socket.readyState !== OPEN) return;
-    socket.send(JSON.stringify({ msg, data }));
+    this.messageId += 1;
+    const body = data === undefined
+      ? { msg, msgId: this.messageId }
+      : { msg, msgId: this.messageId, data };
+    socket.send(JSON.stringify(body));
   }
 
   private handleMessage(event: unknown): void {
@@ -196,7 +225,6 @@ export class LveOutput implements AvatarOutput {
     if (typeof raw !== "string") return;
     try {
       const parsed = JSON.parse(raw) as { msg?: number; data?: unknown };
-      // ModelEvent 目前只透传为 motion 占位；具体字段等 Phase 0 抓帧确认。
       if (parsed.msg === 10002) {
         for (const listener of this.listeners) {
           listener({ type: "motion", name: "model-event" });

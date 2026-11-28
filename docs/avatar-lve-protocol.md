@@ -1,113 +1,111 @@
-# Live2DViewerEX 协议探测记录
+# Live2DViewerEX 协议记录
 
-> 状态：**未完成实时探测**。本机 LVE 当前未运行；按开发计划不自动启动。
+> 状态：**实时探测已通过**（2026-11-28）
 > 版本：`2026.2.19`（`bin/app_version`）
 > 安装目录：`D:\steam\steamapps\common\Live2DViewerEX`
+> 本次运行端口：`app_port` 动态分配为 `39358`；默认端口 `10086`。
 
-## 1. 静态证据
+## 1. 连接
 
-| 项 | 值 | 来源 |
-|---|---|---|
-| 版本 | `2026.2.19` | `bin/app_version` |
-| `app_port` | `41891` | `bin/app_port` |
-| InstanceManager 端口 | `10086` | `bin/instance.config` |
-| WebSocket 库 | `bin/websocket-sharp.dll` | 文件存在 |
-| ExAPI 库 | `bin/ext/ResourceMonitor/ExApiLib.dll` | 文件存在 |
-| 默认模型 | `bin/start/haru/haru.model.json` | 文件存在 |
-| Workshop | `D:\steam\steamapps\workshop\content\616720` | 目录 |
-| 引擎 | Unity 6000.0.64f1 / Cubism SDK 5 / Spine 4.2 | 安装信息 |
-
-`ExApiLib.dll` 中出现的连接模板：
+官方 ExAPI WebSocket：
 
 ```text
-ws://127.0.0.1:{0}/app{1}
+ws://127.0.0.1:<port>/api
 ```
 
-## 2. 已看到的 ExAPI 能力（静态字符串）
+- `<port>` 取 `bin/app_port`；默认 `10086`，被占用时 LVE 会自动顺延。
+- 不是 `/app0`、`/app1`；旧文档中的 `ws://127.0.0.1:{0}/app{1}` 是 ExApiLib 内部旧模板，不是 ExAPI 当前入口。
+- 本机实测：Node 原生 WebSocket 直接连接成功，无 Origin 拒绝。
+- Tauri WebView 直连尚未单独实测；CSP 已放行 `ws://127.0.0.1:*`。
 
-- `SetModel`
-- `SetExpression`
-- `ClearExpression`
-- `NextExpression`
-- `StartMotion`
-- `RemoveModel`
-- `RegisterModelEventListener`
-- 消息字段：`type`、`subType`、`modelId`、`expId`、`data`、`msgs`
+## 2. JSON 结构
 
-另有 `Assembly-CSharp.dll` 字符串：
+```json
+{
+  "msg": 13000,
+  "msgId": 1,
+  "data": { "id": 0, "file": "D:\\...\\haru.model.json" }
+}
+```
 
-- `play_sound`
-- `change_model`
-- `JsonUIController`
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `msg` | int | 消息类型 |
+| `msgId` | int | 请求标识，客户端自增 |
+| `data` | any | 消息体；不同 msg 类型不同 |
 
-LVE `release_notes.en.txt` 提到：
+## 3. 已验证消息
 
-> Added play and stop sound api for third-party TTS integration
+| msg | 名称 | data 形态 | 实测 |
+|---|---|---|---|
+| 10000 | Register Model Event Listener | 无 | 收到 `{msg:10000,msgId}` 回执 |
+| 10002 | Receive Model Event | `{type,id,modelId,hitArea}` | 未触发 |
+| 11000 | Display Bubble Text | `{id,text,choices,textFrameColor,textColor,duration}` | 未测 |
+| 13000 | Set Model | `{id:int, file:string}` | **已实测，Haru 模型成功加载** |
+| 13100 | Remove Model | `int`（模型槽位） | 未测 |
+| 13200 | Trigger Motion | `{id:int, type:0, mtn:"group:motion"}` | **已实测发送** |
+| 13300 | Set Expression | `{id:int, expId:int}` | **已实测发送** |
+| 13301 | Next Expression | `int` | 未测 |
+| 13302 | Clear Expression | `int` | **已实测发送** |
+| 13400 | Set Position | `{id,posX,posY}` | 未测 |
+| 13500 | Play Sound | `{id,channel,volume,delay,loop,type,sound}` | 未测 |
+| 13501 | Stop Sound | `{id,channel}` | 未测 |
+| 14000/14100/14200 | Effect | `int` | 未测 |
 
-这些只能证明“可能存在”，不能替代实时抓帧。
+### 关键字段
 
-### 2.1 从 ExApiLib 反射得到的消息 id
+- `id` 是**模型槽位**（从 0 开始），不是模型名字。
+- `SetModel.file` 必须是 `.model.json` 的绝对路径。
+- `SetExpression.expId` 是**整数**，不是表情文件名。
+  - Haru 模型：`f01..f08` → `expId 0..7`。
+- `StartMotion.mtn`：
+  - `type=0` 时用 `group:motion`，例如 `tap:haru_m_01.mtn`；
+  - 只给组名 `tap` / `idle` 也可以。
+- `PlaySound` 支持绝对文件路径（`type=0`）或 base64（`type=1`），MP3/OGG/WAV。
 
-通过 .NET 反射读取 `PavoStudio.ExApi.Msg` 常量：
+## 4. 口型与参数注入
 
-| 常量 | 值 |
-|---|---|
-| `ShowTextBubble` | 11000 |
-| `SetBackground` | 12000 |
-| `Set360Background` | 12100 |
-| `SetModel` | 13000 |
-| `RemoveModel` | 13100 |
-| `StartMotion` | 13200 |
-| `SetExpression` | 13300 |
-| `NextExpression` | 13301 |
-| `ClearExpression` | 13302 |
-| `SetPosition` | 13400 |
-| `SetEffect` | 14000 |
-| `AddEffect` | 14100 |
-| `RemoveEffect` | 14200 |
-| `SyncResourceMonitor` | 20000 |
-| `RegisterModelEventListener` | 10000 |
-| `OnModelEvent` | 10002 |
+官方 API List **没有** `SetParameter` / `ParamMouthOpenY` 接口。
+因此 LVE 第一版：
 
-`ExClient.defaultPort = 10086`；`ExClient.Start(port, autoReconnect, keyValues)` 与
-`ExClient.Send(string)` 是公开入口。`ModelEntity` 字段：`id / file / mtn / expId / type /
-layer / posX / posY`。
+```text
+lipSync = "none"
+```
 
-`LveOutput` 目前按 `{ msg, data }` 发送，`data` 使用 `ModelEntity` 的 `id/mtn/expId` 字段；
-实时抓帧后需确认外层是否还包含 `token/subType`。
+不承诺逐帧口型。若未来版本增加参数接口，再扩展 `LveOutput`。
 
-## 3. 尚未确认
+## 5. 音频所有权
 
-- [ ] 连接路径是 `/app0`、`/app1` 还是实例编号规则。
-- [ ] 请求/响应/事件的完整 JSON schema。
-- [ ] 是否存在逐帧参数注入（`ParamMouthOpenY` 等）。
-- [ ] `play_sound` 的参数形态、是否驱动 LVE 口型、是否与 Dounai `<audio>` 双声。
-- [ ] LVE 是否校验 WebSocket `Origin`；Tauri WebView 能否直连。
-- [ ] 多实例、端口变化、LVE 重启后的重连行为。
+- 默认 Dounai 播放，LVE 只做状态/情绪/表情/动作。
+- `play_sound` 已确认存在，但尚未实测是否驱动 LVE 自身口型、是否与 Dounai 双声。
+- 在实测前不启用 `viewer` 音频模式。
+
+## 6. 实测记录
+
+```text
+ws://127.0.0.1:39358/api
+发送：{"msg":10000,"msgId":0}
+收到：{"msg":10000,"msgId":0}
+发送：{"msg":13000,"msgId":1,"data":{"id":0,"file":"...\\haru.model.json"}}
+结果：LVE 窗口加载 Haru 模型
+发送：{"msg":13300,"msgId":2,"data":{"id":0,"expId":0}}
+发送：{"msg":13200,"msgId":3,"data":{"id":0,"type":0,"mtn":"tap:haru_m_01.mtn"}}
+发送：{"msg":13302,"msgId":4,"data":0}
+```
+
+`tests/integration/lve-live.test.ts` 已用 `LveOutput` 跑通同一链路。
+
+## 7. 待确认
+
+- [ ] Tauri WebView 直连（当前 Node 直连已验证；CSP 已放行）。
+- [ ] `play_sound` 是否驱动口型/双声。
+- [ ] 多实例与端口变化后的重连。
+- [ ] `RemoveModel` / `SetPosition` / `Effect` 的实际效果。
 - [ ] ExAPI / 第三方控制的 ToS 与商业使用限制。
 
-## 4. 下一步探测步骤
-
-1. 用户手动启动 Live2DViewerEX。
-2. 读取 `bin/app_port`，尝试 `ws://127.0.0.1:<port>/app0`，再试 `/app1`。
-3. 抓握手帧（`SyncData`、`SyncTraySetting` 等）。
-4. 依次试：
-   - `SetModel`
-   - `SetExpression`
-   - `ClearExpression`
-   - `NextExpression`
-   - `StartMotion`
-   - `play_sound` / `stop_sound`（短 WAV）
-5. 用 `ExApiLib` 公开方法或官方文档，不复制 LVE 二进制。
-6. 结论写入本文件：
-   - `full control`
-   - `expression+motion only`
-   - `display-only`
-
-## 5. 约束
+## 8. 约束
 
 - 只连 `127.0.0.1`。
-- 不自动启动 LVE。
 - 不随产品分发 `ExApiLib.dll` / LVE 二进制 / 模型。
 - 日志不记录对话正文、音频、模型全路径。
 - 结论只对 `2026.2.19` 有效；driver 必须做版本/能力探测。

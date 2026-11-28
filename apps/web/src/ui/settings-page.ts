@@ -122,13 +122,13 @@ async function applyAudio(): Promise<void> {
 function loadAvatarSettings(): void {
   el.avatarDriver.value = settings.avatarDriver === "lve" ? "lve" : "logo";
   el.lveUrl.value = settings.lveUrl ?? "";
-  el.lveModel.value = settings.lveModelId ?? "";
+  el.lveModel.value = settings.lveModelFile ?? "";
 }
 
 function saveAvatarSettings(): void {
   settings.avatarDriver = el.avatarDriver.value === "lve" ? "lve" : "logo";
   settings.lveUrl = el.lveUrl.value.trim();
-  settings.lveModelId = el.lveModel.value.trim();
+  settings.lveModelFile = el.lveModel.value.trim();
   saveSettings(settings);
   setNote("形象输出设置已保存；重开悬浮窗后生效。", "ok");
 }

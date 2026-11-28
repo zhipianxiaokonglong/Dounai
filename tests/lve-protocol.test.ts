@@ -6,8 +6,6 @@ class FakeLveSocket implements LveSocket {
   readonly sent: string[] = [];
   private listeners = new Map<string, Array<(event: unknown) => void>>();
 
-  constructor(readonly url: string) {}
-
   send(data: string): void {
     this.sent.push(data);
   }
@@ -35,7 +33,7 @@ class FakeLveSocket implements LveSocket {
     for (const listener of this.listeners.get(type) ?? []) listener(event);
   }
 
-  parsed(): Array<{ msg: number; data: Record<string, unknown> }> {
+  parsed(): Array<{ msg: number; msgId: number; data?: unknown }> {
     return this.sent.map((item) => JSON.parse(item));
   }
 }
@@ -44,8 +42,12 @@ async function connect(socket: FakeLveSocket, options: Record<string, unknown> =
   const output = new LveOutput();
   const pending = output.connect({
     driverId: "lve",
-    modelId: "model-1",
-    options: { socketFactory: () => socket, connectTimeoutMs: 1000, ...options },
+    options: {
+      socketFactory: () => socket,
+      connectTimeoutMs: 1000,
+      modelFile: "D:\\models\\haru.model.json",
+      ...options,
+    },
   });
   socket.open();
   const capabilities = await pending;
@@ -53,45 +55,55 @@ async function connect(socket: FakeLveSocket, options: Record<string, unknown> =
 }
 
 describe("LveOutput", () => {
-  it("连接成功后发送 SetModel", async () => {
-    const socket = new FakeLveSocket("ws://127.0.0.1:10086/app0");
+  it("连接成功后按 ExAPI 结构发送 SetModel", async () => {
+    const socket = new FakeLveSocket();
     const { capabilities } = await connect(socket);
 
     expect(capabilities.lipSync).toBe("none");
     expect(capabilities.modelSwitch).toBe(true);
-    expect(socket.parsed()[0]).toEqual({ msg: 13000, data: { id: "model-1" } });
+    expect(socket.parsed()[0]).toEqual({
+      msg: 13000,
+      msgId: 1,
+      data: { id: 0, file: "D:\\models\\haru.model.json" },
+    });
   });
 
   it("情绪映射为 SetExpression，清空为 ClearExpression", async () => {
-    const socket = new FakeLveSocket("ws://x");
-    const { output } = await connect(socket, {
-      expressionMap: { joy: "exp_joy" },
-    });
+    const socket = new FakeLveSocket();
+    const { output } = await connect(socket, { expressionMap: { joy: 0 } });
 
     output.send({ type: "emotion", emotion: "joy", intensity: 1, at: 1 });
     output.send({ type: "emotion", emotion: null, intensity: 0, at: 2 });
 
     const messages = socket.parsed();
-    expect(messages[1]).toEqual({ msg: 13300, data: { id: "model-1", expId: "exp_joy" } });
-    expect(messages[2]).toEqual({ msg: 13302, data: { id: "model-1" } });
+    expect(messages[1]).toEqual({ msg: 13300, msgId: 2, data: { id: 0, expId: 0 } });
+    expect(messages[2]).toEqual({ msg: 13302, msgId: 3, data: 0 });
   });
 
   it("状态映射为 StartMotion，模型事件映射为 SetModel", async () => {
-    const socket = new FakeLveSocket("ws://x");
+    const socket = new FakeLveSocket();
     const { output } = await connect(socket, {
-      stateMotions: { thinking: "think" },
+      stateMotions: { thinking: "idle" },
     });
 
     output.send({ type: "state", state: "thinking", at: 1 });
-    output.send({ type: "model", modelId: "model-2" });
+    output.send({ type: "model", modelId: "D:\\models\\other.model.json" });
 
     const messages = socket.parsed();
-    expect(messages[1]).toEqual({ msg: 13200, data: { id: "model-1", mtn: "think" } });
-    expect(messages[2]).toEqual({ msg: 13000, data: { id: "model-2" } });
+    expect(messages[1]).toEqual({
+      msg: 13200,
+      msgId: 2,
+      data: { id: 0, type: 0, mtn: "idle" },
+    });
+    expect(messages[2]).toEqual({
+      msg: 13000,
+      msgId: 3,
+      data: { id: 0, file: "D:\\models\\other.model.json" },
+    });
   });
 
   it("连接关闭后 health 为 false", async () => {
-    const socket = new FakeLveSocket("ws://x");
+    const socket = new FakeLveSocket();
     const { output } = await connect(socket);
     expect((await output.health()).ok).toBe(true);
     socket.close();

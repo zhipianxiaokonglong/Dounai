@@ -459,8 +459,12 @@ if (avatar) {
   // 连接失败不阻塞 UI：初始状态会先排队，成功后补发。
   void avatarBus.connect({
     driverId: settings.avatarDriver,
-    modelId: settings.lveModelId || undefined,
-    options: { url: settings.lveUrl, connectTimeoutMs: 2_000 },
+    options: {
+      url: settings.lveUrl,
+      modelFile: settings.lveModelFile || undefined,
+      modelIndex: 0,
+      connectTimeoutMs: 2_000,
+    },
   });
 }
 
