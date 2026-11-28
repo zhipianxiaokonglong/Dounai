@@ -375,12 +375,26 @@ export interface OutputTags {
   prosody?: SpeechAnchor[];
 }
 
+/**
+ * Optional semantic action from the model layer's side channel.
+ *
+ * `id` is a consumer-defined token from the request's whitelist; the shell maps
+ * it to a concrete motion/expression. Older model layers omit the field.
+ */
+export interface AvatarAction {
+  id: string;
+  at: "start" | "end";
+  intensity?: number;
+}
+
 export interface LLMEvent {
   event_id: string;
   session_id: string;
   content: string;
   stream: boolean;
   tags: OutputTags;
+  /** Optional additive field; only present on final when the side channel ran. */
+  actions?: AvatarAction[];
 }
 
 export interface MetaFrame {
@@ -414,6 +428,23 @@ export function parseLLMEvent(raw: unknown, stream: boolean): LLMEvent {
   if (!eventId) throw new ContractError("omninexus", "event_id", "缺失");
 
   const tagsRaw = isRecord(raw.tags) ? raw.tags : {};
+  const rawActions = Array.isArray(raw.actions) ? raw.actions : [];
+  const seenActions = new Set<string>();
+  const actions: AvatarAction[] = [];
+  for (const item of rawActions.slice(0, 8)) {
+    if (!isRecord(item)) continue;
+    const id = str(item.id).trim().toLowerCase();
+    if (!/^[a-z0-9_-]{1,32}$/.test(id) || seenActions.has(id)) continue;
+    seenActions.add(id);
+    const at = item.at === "end" ? "end" : "start";
+    actions.push({
+      id,
+      at,
+      ...(typeof item.intensity === "number" && Number.isFinite(item.intensity)
+        ? { intensity: Math.max(0, Math.min(1, item.intensity)) }
+        : {}),
+    });
+  }
   return {
     event_id: eventId,
     session_id: str(raw.session_id),
@@ -452,6 +483,7 @@ export function parseLLMEvent(raw: unknown, stream: boolean): LLMEvent {
         return anchors.length ? { prosody: anchors } : {};
       })(),
     },
+    ...(actions.length ? { actions } : {}),
   };
 }
 

@@ -103,6 +103,52 @@ describe("LveOutput", () => {
     });
   });
 
+  it("语义动作按 start/end 映射为 StartMotion", async () => {
+    const socket = new FakeLveSocket();
+    const { output } = await connect(socket, {
+      actionMotions: { wave: "tap:haru_m_01.mtn", nod: "idle" },
+    });
+
+    output.send({ type: "state", state: "talking", at: 1 });
+    output.send({
+      type: "action",
+      id: "wave",
+      timing: "start",
+      intensity: 1,
+      at: 2,
+    });
+    output.send({
+      type: "action",
+      id: "nod",
+      timing: "end",
+      intensity: 1,
+      at: 3,
+    });
+    const beforeEnd = socket.parsed().filter((m) => m.msg === 13200);
+    expect(beforeEnd).toHaveLength(1);
+    expect(beforeEnd[0]?.data).toEqual({
+      id: 0,
+      type: 0,
+      mtn: "tap:haru_m_01.mtn",
+    });
+
+    output.send({ type: "state", state: "default", at: 4 });
+    const motions = socket.parsed().filter((m) => m.msg === 13200);
+    expect(motions.map((m) => (m.data as { mtn: string }).mtn)).toEqual([
+      "tap:haru_m_01.mtn",
+      "idle",
+    ]);
+    await output.disconnect();
+  });
+
+  it("未配置的语义动作被忽略", async () => {
+    const socket = new FakeLveSocket();
+    const { output } = await connect(socket, { actionMotions: { nod: "idle" } });
+    output.send({ type: "action", id: "wave", timing: "start", intensity: 1, at: 1 });
+    expect(socket.parsed().filter((m) => m.msg === 13200)).toHaveLength(0);
+    await output.disconnect();
+  });
+
   it("连接关闭后 health 为 false", async () => {
     const socket = new FakeLveSocket();
     const { output } = await connect(socket);

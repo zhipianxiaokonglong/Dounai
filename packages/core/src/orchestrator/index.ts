@@ -9,6 +9,7 @@
 
 import { toBase64 } from "../base64.js";
 import type {
+  AvatarAction,
   ContentType,
   Emotion,
   Intent,
@@ -73,6 +74,8 @@ export interface TurnSnapshot {
   intensity: number | null;
   /** 上游可选的段落级韵律锚点 */
   prosody: SpeechAnchor[];
+  /** 上游可选语义动作；只在 final 出现，旧模型层为空数组 */
+  actions: AvatarAction[];
 }
 
 /**
@@ -260,6 +263,7 @@ const IDLE_SNAPSHOT: TurnSnapshot = {
   degraded: false,
   intensity: null,
   prosody: [],
+  actions: [],
 };
 
 export class Orchestrator {
@@ -389,6 +393,7 @@ export class Orchestrator {
       degraded: false,
       intensity: null,
       prosody: [],
+      actions: [],
     });
 
     // 0) 先做能力预检：模型不支持图片时**一次上传都不该发**。
@@ -469,7 +474,8 @@ export class Orchestrator {
     // 进入「思考中」：请求即将发出，到首个 delta 之间界面会完全静止。
     // 桌面端代理是整包缓冲，这段等待可达数秒，必须给用户明确反馈。
     // 放在能力预检之后——预检失败已直接返回，不该显示"在等工作"。
-    this.patch({ state: "thinking" });
+    // 新回合清掉上一轮动作，避免 final 到达前的渲染重复触发旧动作。
+    this.patch({ state: "thinking", actions: [] });
 
     try {
       finalEvent = await this.adapters.llm.runTurn(
@@ -520,6 +526,7 @@ export class Orchestrator {
       intensity:
         typeof finalEvent.tags.intensity === "number" ? finalEvent.tags.intensity : null,
       prosody: finalEvent.tags.prosody ?? [],
+      actions: finalEvent.actions ?? [],
       state: "talking",
     });
 

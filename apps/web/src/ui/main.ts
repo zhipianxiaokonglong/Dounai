@@ -94,6 +94,8 @@ const adapters = {
 let lastSnapshot: TurnSnapshot | null = null;
 let pendingText = "";
 let rafHandle = 0;
+/** 仅在 final 带来新的 actions 数组时触发一次，避免每帧重复发动作。 */
+let lastActionsRef: TurnSnapshot["actions"] | null = null;
 let currentBubble: HTMLElement | null = null;
 let busy = false;
 /** 当前选中的提示词配置 ID（空字符串 = 用模型层默认） */
@@ -199,6 +201,19 @@ function render(snapshot: TurnSnapshot, text: string): void {
     intensity: snapshot.intensity ?? 1,
     at: Date.now(),
   });
+  if (snapshot.actions.length > 0 && snapshot.actions !== lastActionsRef) {
+    lastActionsRef = snapshot.actions;
+    for (const action of snapshot.actions) {
+      avatarBus?.send({
+        type: "action",
+        id: action.id,
+        timing: action.at,
+        intensity: action.intensity ?? 1,
+        at: Date.now(),
+      });
+    }
+  }
+  if (snapshot.actions.length === 0) lastActionsRef = snapshot.actions;
   if (snapshot.prosody.length > 0) {
     avatarBus?.send({ type: "prosody", anchors: snapshot.prosody, at: Date.now() });
   }
@@ -513,6 +528,7 @@ async function connectAvatar(): Promise<void> {
         modelIndex: 0,
         stateMotions: settings.lveStateMotions,
         talkingMotions: settings.lveTalkingMotions,
+        actionMotions: settings.lveActionMotions,
         expressionMap: settings.lveExpressionMap,
         connectTimeoutMs: 2_000,
       },
@@ -1152,6 +1168,7 @@ function idleSnapshot(): TurnSnapshot {
     degraded: false,
     intensity: null,
     prosody: [],
+    actions: [],
   };
 }
 

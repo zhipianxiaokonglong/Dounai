@@ -23,6 +23,8 @@ export interface DounaiSettings {
   lveStateMotions: Record<string, string>;
   /** talking 期间循环动作 */
   lveTalkingMotions: string[];
+  /** 语义动作 id -> LVE motion（模型层旁路输出） */
+  lveActionMotions: Record<string, string>;
   /** Emotion -> LVE expId */
   lveExpressionMap: Record<string, number>;
   /** 默认模型 id；留空表示由上游决定 */
@@ -64,6 +66,12 @@ export const DEFAULT_SETTINGS: DounaiSettings = {
     degraded: "idle",
   },
   lveTalkingMotions: ["tap", "idle"],
+  lveActionMotions: {
+    comfort: "tap",
+    nod: "tap",
+    wave: "tap",
+    shy: "tap",
+  },
   lveExpressionMap: {
     neutral: 0,
     joy: 1,
@@ -103,6 +111,10 @@ export function loadSettings(): DounaiSettings {
       lveStateMotions: {
         ...DEFAULT_SETTINGS.lveStateMotions,
         ...(parsed.lveStateMotions ?? {}),
+      },
+      lveActionMotions: {
+        ...DEFAULT_SETTINGS.lveActionMotions,
+        ...(parsed.lveActionMotions ?? {}),
       },
       lveExpressionMap: {
         ...DEFAULT_SETTINGS.lveExpressionMap,

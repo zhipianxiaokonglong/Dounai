@@ -66,6 +66,8 @@ export interface LveOutputOptions {
   talkingMotions?: string[];
   /** talking 动作间隔，默认 4000ms */
   talkingIntervalMs?: number;
+  /** 语义动作 id -> motion；未配置的动作忽略 */
+  actionMotions?: Record<string, string>;
   socketFactory?: LveSocketFactory;
   connectTimeoutMs?: number;
 }
@@ -95,6 +97,8 @@ export class LveOutput implements AvatarOutput {
   private messageId = 0;
   private talkingTimer: ReturnType<typeof setInterval> | null = null;
   private talkingIndex = 0;
+  /** `at=end` 的动作等到本轮 talking 结束再播。 */
+  private pendingEndActions: string[] = [];
   private lastSentMessage: { msg: number; msgId: number; data?: unknown } | null = null;
   private lastResponseMessage: unknown = null;
   private readonly listeners = new Set<(event: AvatarEvent) => void>();
@@ -161,6 +165,7 @@ export class LveOutput implements AvatarOutput {
     this.connected = false;
     this.stopTalkingLoop();
     this.talkingIndex = 0;
+    this.pendingEndActions = [];
     const socket = this.socket;
     this.socket = null;
     try {
@@ -175,12 +180,14 @@ export class LveOutput implements AvatarOutput {
     switch (event.type) {
       case "state": {
         if (event.state === "talking") {
+          this.pendingEndActions = [];
           const motion = this.options.stateMotions?.talking;
           if (motion) this.startMotion(motion);
           this.startTalkingLoop();
           break;
         }
         this.stopTalkingLoop();
+        this.flushEndActions();
         if (
           event.state === "default" ||
           event.state === "degraded" ||
@@ -212,6 +219,16 @@ export class LveOutput implements AvatarOutput {
       case "motion":
         this.startMotion(event.name);
         break;
+      case "action": {
+        const motion = this.options.actionMotions?.[event.id];
+        if (!motion) break;
+        if (event.timing === "end") {
+          this.pendingEndActions.push(motion);
+          break;
+        }
+        this.startMotion(motion);
+        break;
+      }
       default:
         // speech/prosody/parameter 需要 Phase 0 证明参数注入后再实现。
         break;
@@ -260,6 +277,12 @@ export class LveOutput implements AvatarOutput {
       clearInterval(this.talkingTimer);
       this.talkingTimer = null;
     }
+  }
+
+  private flushEndActions(): void {
+    if (this.pendingEndActions.length === 0) return;
+    const pending = this.pendingEndActions.splice(0);
+    for (const motion of pending) this.startMotion(motion);
   }
 
   private clearExpression(): void {

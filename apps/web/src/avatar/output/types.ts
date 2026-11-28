@@ -55,6 +55,15 @@ export type AvatarEvent =
   | { type: "emotion"; emotion: Emotion | null; intensity: number; at: number }
   | { type: "speech"; level: number; audioTime: number; viseme?: string; at?: number }
   | { type: "prosody"; anchors: SpeechAnchor[]; at: number }
+  | {
+      type: "action";
+      /** 语义动作 id，由模型层动作白名单约束 */
+      id: string;
+      /** start：回答开始时；end：回答结束时 */
+      timing: "start" | "end";
+      intensity: number;
+      at: number;
+    }
   | { type: "model"; modelId: string; at?: number }
   | { type: "motion"; name: string; at?: number }
   | { type: "parameter"; id: string; value: number; at: number };

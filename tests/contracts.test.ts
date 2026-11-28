@@ -114,6 +114,33 @@ describe("parseLLMEvent", () => {
     expect(event.tags.intensity).toBe(1);
   });
 
+  it("解析可选语义动作并过滤非法/重复项", () => {
+    const event = parseLLMEvent(
+      {
+        event_id: "e1",
+        content: "x",
+        actions: [
+          { id: "wave", at: "start", intensity: 1.4 },
+          { id: "wave", at: "end" },
+          { id: "BAD ID", at: "start" },
+          { id: "nod", at: "end", intensity: 0.5 },
+          { id: "shy" },
+        ],
+      },
+      false,
+    );
+    expect(event.actions).toEqual([
+      { id: "wave", at: "start", intensity: 1 },
+      { id: "nod", at: "end", intensity: 0.5 },
+      { id: "shy", at: "start" },
+    ]);
+  });
+
+  it("没有 actions 时不产生可选字段", () => {
+    const event = parseLLMEvent({ event_id: "e1", content: "x" }, false);
+    expect("actions" in event).toBe(false);
+  });
+
   it("解析可选段落 prosody 锚点", () => {
     const event = parseLLMEvent(
       {

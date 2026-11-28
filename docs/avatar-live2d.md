@@ -26,7 +26,7 @@
 
 ## 3. 映射
 
-设置页提供三个 JSON 输入框，默认值针对 Haru：
+设置页提供四个 JSON 输入框，默认值针对 Haru：
 
 状态动作：
 
@@ -45,6 +45,17 @@ talking 循环动作：
 
 ```json
 ["tap", "idle"]
+```
+
+语义动作（模型层旁路 `final.actions`）：
+
+```json
+{
+  "comfort": "tap",
+  "nod": "tap",
+  "wave": "tap",
+  "shy": "tap"
+}
 ```
 
 情绪表情：
@@ -72,6 +83,9 @@ talking 循环动作：
 - 其他模型请按模型自己的 motion group / expression 顺序调整。
 - `talking` 期间每 4 秒从循环动作里取一个，避免“只动一下”。
 - `default / degraded / thinking / wakeup` 会清除上一轮临时表情，回答结束回 idle。
+- 语义动作只在 OmniNexus 旁路开启时到达；`at=start` 立即播放，`at=end` 排队到本轮
+  `talking` 结束后再播。未配置的动作 id 直接忽略，不会报错。
+- OmniNexus 关闭旁路时不会下发 `actions`，行为与旧版本完全一致。
 
 ## 4. 调试面板
 

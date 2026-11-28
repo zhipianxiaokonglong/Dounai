@@ -40,6 +40,7 @@ const el = {
   lveModel: must<HTMLInputElement>("lve-model"),
   lveStateMotions: must<HTMLTextAreaElement>("lve-state-motions"),
   lveTalkingMotions: must<HTMLTextAreaElement>("lve-talking-motions"),
+  lveActionMotions: must<HTMLTextAreaElement>("lve-action-motions"),
   lveExpressionMap: must<HTMLTextAreaElement>("lve-expression-map"),
   lveDiscover: must<HTMLButtonElement>("lve-discover"),
   lveTest: must<HTMLButtonElement>("lve-test"),
@@ -141,6 +142,7 @@ function loadAvatarSettings(): void {
   el.lveModel.value = settings.lveModelFile ?? "";
   el.lveStateMotions.value = JSON.stringify(settings.lveStateMotions ?? {}, null, 2);
   el.lveTalkingMotions.value = JSON.stringify(settings.lveTalkingMotions ?? [], null, 2);
+  el.lveActionMotions.value = JSON.stringify(settings.lveActionMotions ?? {}, null, 2);
   el.lveExpressionMap.value = JSON.stringify(settings.lveExpressionMap ?? {}, null, 2);
 }
 
@@ -172,6 +174,11 @@ async function saveAvatarSettings(showNote = true): Promise<void> {
   if (!stateMotions) return;
   const talkingMotions = parseJsonArray(el.lveTalkingMotions.value, "talking 动作");
   if (!talkingMotions) return;
+  const actionMotions = parseJsonObject<Record<string, string>>(
+    el.lveActionMotions.value,
+    "语义动作映射",
+  );
+  if (!actionMotions) return;
   const expressionMap = parseJsonObject<Record<string, number>>(
     el.lveExpressionMap.value,
     "情绪表情映射",
@@ -183,6 +190,7 @@ async function saveAvatarSettings(showNote = true): Promise<void> {
   settings.lveModelFile = el.lveModel.value.trim();
   settings.lveStateMotions = stateMotions;
   settings.lveTalkingMotions = talkingMotions;
+  settings.lveActionMotions = actionMotions;
   settings.lveExpressionMap = expressionMap;
   saveSettings(settings);
   await debugLve?.disconnect();
@@ -200,6 +208,7 @@ el.lveUrl.addEventListener("change", () => void saveAvatarSettings());
 el.lveModel.addEventListener("change", () => void saveAvatarSettings());
 el.lveStateMotions.addEventListener("change", () => void saveAvatarSettings());
 el.lveTalkingMotions.addEventListener("change", () => void saveAvatarSettings());
+el.lveActionMotions.addEventListener("change", () => void saveAvatarSettings());
 el.lveExpressionMap.addEventListener("change", () => void saveAvatarSettings());
 
 el.lveDiscover.addEventListener("click", async () => {
@@ -229,11 +238,15 @@ el.lveTest.addEventListener("click", async () => {
     "状态动作映射",
   );
   const talkingMotions = parseJsonArray(el.lveTalkingMotions.value, "talking 动作");
+  const actionMotions = parseJsonObject<Record<string, string>>(
+    el.lveActionMotions.value,
+    "语义动作映射",
+  );
   const expressionMap = parseJsonObject<Record<string, number>>(
     el.lveExpressionMap.value,
     "情绪表情映射",
   );
-  if (!stateMotions || !talkingMotions || !expressionMap) return;
+  if (!stateMotions || !talkingMotions || !actionMotions || !expressionMap) return;
 
   el.lveTest.disabled = true;
   await debugLve?.disconnect();
@@ -248,6 +261,7 @@ el.lveTest.addEventListener("click", async () => {
         modelIndex: 0,
         stateMotions,
         talkingMotions,
+        actionMotions,
         expressionMap,
         connectTimeoutMs: 3_000,
       },

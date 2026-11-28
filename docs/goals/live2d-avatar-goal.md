@@ -87,6 +87,9 @@
 - [ ] VSeeFace / VMC（Rust OSC/UDP 桥）
 - [x] 两个 driver（Dom + LVE）共用同一 `AvatarOutput` / `AvatarEvent`
 - [x] 产品层 driver registry：`AVATAR_DRIVERS`，main 不再写 LVE 专用 if
+- [x] 模型层旁路 `final.actions` 解析（可选字段，旧帧无影响）
+- [x] `AvatarBus` action 事件 + LVE `actionMotions` 映射（start 即时 / end 排队）
+- [x] 设置页「语义动作 → motion」JSON
 - [ ] VTS 接入设置页 + token 授权 + 实时验证
 
 ### Phase 5：发布与文档
@@ -116,7 +119,9 @@
 
 ## 当前下一步
 
-1. P1-2：扫描 LVE 默认/Workshop 模型，设置页显示模型名称与能力；当前只自动填 Haru。
+1. 在 OmniNexus `/settings` 打开「动作旁路」，用 `probe` 验证后，选一条真实回答检查 LVE
+   的 `start/end` 动作。
+2. P1-2：扫描 LVE 默认/Workshop 模型，设置页显示模型名称与能力；当前只自动填 Haru。
 2. P1-3：安装 VTube Studio 后，把 `VtsOutput` 接入设置页并做 token 授权/实时验证。
 3. P2：`play_sound` 实测、内置 Web Live2D、VMC、模型 pack/ToS。
 4. 持续审计日志不含对话正文、音频、密钥、模型全路径。
