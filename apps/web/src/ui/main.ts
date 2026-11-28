@@ -511,6 +511,7 @@ async function connectAvatar(): Promise<void> {
         modelFile: settings.lveModelFile || undefined,
         modelIndex: 0,
         stateMotions: settings.lveStateMotions,
+        talkingMotions: settings.lveTalkingMotions,
         expressionMap: settings.lveExpressionMap,
         connectTimeoutMs: 2_000,
       },

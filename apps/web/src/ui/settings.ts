@@ -21,6 +21,8 @@ export interface DounaiSettings {
   lveModelFile: string;
   /** AvatarState -> LVE motion */
   lveStateMotions: Record<string, string>;
+  /** talking 期间循环动作 */
+  lveTalkingMotions: string[];
   /** Emotion -> LVE expId */
   lveExpressionMap: Record<string, number>;
   /** 默认模型 id；留空表示由上游决定 */
@@ -61,6 +63,7 @@ export const DEFAULT_SETTINGS: DounaiSettings = {
     emotion: "tap",
     degraded: "idle",
   },
+  lveTalkingMotions: ["tap", "idle"],
   lveExpressionMap: {
     neutral: 0,
     joy: 1,

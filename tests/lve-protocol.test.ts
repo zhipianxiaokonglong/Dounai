@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { LveOutput, type LveSocket } from "../apps/web/src/avatar/output/lve.js";
 
 class FakeLveSocket implements LveSocket {
@@ -90,14 +90,15 @@ describe("LveOutput", () => {
     output.send({ type: "model", modelId: "D:\\models\\other.model.json" });
 
     const messages = socket.parsed();
-    expect(messages[1]).toEqual({
+    expect(messages[1]).toEqual({ msg: 13302, msgId: 2, data: 0 });
+    expect(messages[2]).toEqual({
       msg: 13200,
-      msgId: 2,
+      msgId: 3,
       data: { id: 0, type: 0, mtn: "idle" },
     });
-    expect(messages[2]).toEqual({
+    expect(messages[3]).toEqual({
       msg: 13000,
-      msgId: 3,
+      msgId: 4,
       data: { id: 0, file: "D:\\models\\other.model.json" },
     });
   });
@@ -108,5 +109,49 @@ describe("LveOutput", () => {
     expect((await output.health()).ok).toBe(true);
     socket.close();
     expect((await output.health()).ok).toBe(false);
+  });
+
+  it("talking 期间按间隔持续触发动作，离开后停止", async () => {
+    vi.useFakeTimers();
+    const socket = new FakeLveSocket();
+    const { output } = await connect(socket, {
+      stateMotions: { talking: "tap", default: "idle" },
+      talkingMotions: ["tap", "idle"],
+      talkingIntervalMs: 4_000,
+    });
+
+    output.send({ type: "state", state: "talking", at: 1 });
+    await vi.advanceTimersByTimeAsync(4_100);
+    await vi.advanceTimersByTimeAsync(4_100);
+    const talkingMotions = socket.parsed().filter((m) => m.msg === 13200);
+    expect(talkingMotions.length).toBeGreaterThanOrEqual(3);
+
+    output.send({ type: "state", state: "default", at: 2 });
+    const afterDefault = socket.parsed().filter((m) => m.msg === 13200).length;
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(socket.parsed().filter((m) => m.msg === 13200).length).toBe(afterDefault);
+    expect(socket.parsed().some((m) => m.msg === 13302)).toBe(true);
+    await output.disconnect();
+    vi.useRealTimers();
+  });
+
+  it("重复进入 talking 不会叠加定时器", async () => {
+    vi.useFakeTimers();
+    const socket = new FakeLveSocket();
+    const { output } = await connect(socket, {
+      stateMotions: { talking: "tap" },
+      talkingMotions: ["tap"],
+      talkingIntervalMs: 4_000,
+    });
+
+    output.send({ type: "state", state: "talking", at: 1 });
+    output.send({ type: "state", state: "talking", at: 2 });
+    await vi.advanceTimersByTimeAsync(8_100);
+    const motions = socket.parsed().filter((m) => m.msg === 13200);
+    // 两次 talking 各触发一次即时动作，8.1s 内定时器再触发两次；
+    // 如果没有去重，会多出两组定时器（6 次）。
+    expect(motions.length).toBeLessThanOrEqual(4);
+    await output.disconnect();
+    vi.useRealTimers();
   });
 });

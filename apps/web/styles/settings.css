@@ -197,6 +197,26 @@ textarea {
   line-height: 1.45;
 }
 
+.lve-debug {
+  margin: 14px 0;
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+}
+
+.lve-debug__log {
+  margin: 8px 0 0;
+  max-height: 120px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-size: 11px;
+  color: var(--text-dim);
+  background: var(--surface-2);
+  padding: 8px;
+  border-radius: 8px;
+}
+
 select {
   appearance: none;
   border: 1px solid var(--border);

@@ -26,7 +26,9 @@
 
 ## 3. 映射
 
-设置页提供两个 JSON 输入框，默认值针对 Haru：
+设置页提供三个 JSON 输入框，默认值针对 Haru：
+
+状态动作：
 
 ```json
 {
@@ -38,6 +40,14 @@
   "degraded": "idle"
 }
 ```
+
+talking 循环动作：
+
+```json
+["tap", "idle"]
+```
+
+情绪表情：
 
 ```json
 {
@@ -60,8 +70,21 @@
 - 表情值是 Haru 的 `expId` 整数 0..7。
 - JSON 非法时设置页会提示，不会保存。
 - 其他模型请按模型自己的 motion group / expression 顺序调整。
+- `talking` 期间每 4 秒从循环动作里取一个，避免“只动一下”。
+- `default / degraded / thinking / wakeup` 会清除上一轮临时表情，回答结束回 idle。
 
-## 4. 运行表现
+## 4. 调试面板
+
+设置页「形象输出」下方有调试区：
+
+1. 先点「测试连接」。
+2. 点 `exp 0` … `exp 7` 直接发送 `SetExpression`。
+3. 输入 motion（如 `tap` / `idle` / `tap:haru_m_01.mtn`），点「试动作」。
+4. 下方显示最近一次 `sent` 与 `recv` 的 JSON，失败会显示原因。
+
+这样不用聊天也能确认当前模型支持哪些表情/动作。
+
+## 5. 运行表现
 
 - 连接成功：悬浮窗顶部显示 **「Live2DViewerEX 已连接」**；内置 Logo 被卸载并弱化。
 - 连接失败：显示 **「LVE 未连接，已回退 Logo」**；内置 Logo 恢复。
@@ -73,14 +96,14 @@
 - LVE 重开（端口可能变化）：每 10 秒重试，自动重新发现 `app_port` 并恢复连接。
 - 默认音频仍由 Dounai 播放，不会双声。
 
-## 5. 限制
+## 6. 限制
 
 - LVE 官方 ExAPI 没有 `SetParameter`，所以 `lipSync = "none"`；目前不驱动逐帧口型。
 - `play_sound` 尚未启用；不要同时让 LVE 播音。
 - 模型列表目前只自动填 Haru 默认模型，Workshop 模型仍需手动填 `.model.json` 路径。
 - 不随产品分发 LVE / ExApiLib / 模型。
 
-## 6. 排错
+## 7. 排错
 
 | 现象 | 处理 |
 |---|---|

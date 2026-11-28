@@ -109,6 +109,11 @@
         </label>
 
         <label class="field">
+          <span>talking 循环动作（JSON 数组）</span>
+          <textarea id="lve-talking-motions" rows="3" spellcheck="false"></textarea>
+        </label>
+
+        <label class="field">
           <span>情绪 → 表情 ID 映射（JSON）</span>
           <textarea id="lve-expression-map" rows="7" spellcheck="false"></textarea>
         </label>
@@ -116,6 +121,16 @@
         <div class="range-row">
           <button id="lve-discover" class="btn" type="button">自动检测 LVE</button>
           <button id="lve-test" class="btn btn--ghost" type="button">测试连接</button>
+        </div>
+
+        <div class="lve-debug" id="lve-debug">
+          <div class="subtle">调试：直接试表情 / 动作（需先“测试连接”）</div>
+          <div class="range-row" id="lve-exp-buttons"></div>
+          <div class="range-row">
+            <input id="lve-debug-motion" type="text" value="tap" />
+            <button id="lve-debug-motion-run" class="btn btn--ghost" type="button">试动作</button>
+          </div>
+          <pre id="lve-debug-log" class="lve-debug__log"></pre>
         </div>
 
         <p class="hint" id="avatar-note">

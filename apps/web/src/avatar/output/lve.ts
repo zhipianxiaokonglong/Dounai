@@ -62,6 +62,10 @@ export interface LveOutputOptions {
   expressionMap?: Record<string, number>;
   /** AvatarState -> motion，例如 idle / tap / tap:haru_m_01.mtn */
   stateMotions?: Record<string, string>;
+  /** talking 期间循环动作；默认 ["tap", "idle"] */
+  talkingMotions?: string[];
+  /** talking 动作间隔，默认 4000ms */
+  talkingIntervalMs?: number;
   socketFactory?: LveSocketFactory;
   connectTimeoutMs?: number;
 }
@@ -89,9 +93,14 @@ export class LveOutput implements AvatarOutput {
   private modelIndex = 0;
   private connected = false;
   private messageId = 0;
+  private talkingTimer: ReturnType<typeof setInterval> | null = null;
+  private talkingIndex = 0;
+  private lastSentMessage: { msg: number; msgId: number; data?: unknown } | null = null;
+  private lastResponseMessage: unknown = null;
   private readonly listeners = new Set<(event: AvatarEvent) => void>();
 
   async connect(config: AvatarConfig): Promise<AvatarCapabilities> {
+    this.stopTalkingLoop();
     this.config = config;
     this.options = readOptions(config);
     this.modelIndex = this.options.modelIndex ?? 0;
@@ -128,6 +137,7 @@ export class LveOutput implements AvatarOutput {
       });
       socket.addEventListener("close", () => {
         this.connected = false;
+        this.stopTalkingLoop();
         if (!settled) {
           settled = true;
           clearTimeout(timer);
@@ -149,6 +159,8 @@ export class LveOutput implements AvatarOutput {
 
   async disconnect(): Promise<void> {
     this.connected = false;
+    this.stopTalkingLoop();
+    this.talkingIndex = 0;
     const socket = this.socket;
     this.socket = null;
     try {
@@ -162,13 +174,29 @@ export class LveOutput implements AvatarOutput {
     if (!this.connected) throw new Error("LVE 未连接");
     switch (event.type) {
       case "state": {
+        if (event.state === "talking") {
+          const motion = this.options.stateMotions?.talking;
+          if (motion) this.startMotion(motion);
+          this.startTalkingLoop();
+          break;
+        }
+        this.stopTalkingLoop();
+        if (
+          event.state === "default" ||
+          event.state === "degraded" ||
+          event.state === "thinking" ||
+          event.state === "wakeup"
+        ) {
+          // 新回合/回合结束都先清上一轮临时表情，避免表情卡住。
+          this.clearExpression();
+        }
         const motion = this.options.stateMotions?.[event.state];
         if (motion) this.startMotion(motion);
         break;
       }
       case "emotion": {
         if (!event.emotion) {
-          this.sendMessage(MSG.ClearExpression, this.modelIndex);
+          this.clearExpression();
           break;
         }
         const expId = this.options.expressionMap?.[event.emotion];
@@ -210,6 +238,54 @@ export class LveOutput implements AvatarOutput {
     });
   }
 
+  private startTalkingLoop(): void {
+    this.stopTalkingLoop();
+    const motions = this.options.talkingMotions ?? ["tap", "idle"];
+    if (motions.length === 0) return;
+    const interval = this.options.talkingIntervalMs ?? 4_000;
+    if (!Number.isFinite(interval) || interval <= 0) return;
+    this.talkingTimer = setInterval(() => {
+      if (!this.connected) {
+        this.stopTalkingLoop();
+        return;
+      }
+      const motion = motions[this.talkingIndex % motions.length];
+      this.talkingIndex += 1;
+      if (motion) this.startMotion(motion);
+    }, interval);
+  }
+
+  private stopTalkingLoop(): void {
+    if (this.talkingTimer !== null) {
+      clearInterval(this.talkingTimer);
+      this.talkingTimer = null;
+    }
+  }
+
+  private clearExpression(): void {
+    this.sendMessage(MSG.ClearExpression, this.modelIndex);
+  }
+
+  /** 设置页调试面板：直接试一个 expId。 */
+  debugExpression(expId: number): void {
+    if (!this.connected) throw new Error("LVE 未连接");
+    this.sendMessage(MSG.SetExpression, { id: this.modelIndex, expId });
+  }
+
+  /** 设置页调试面板：直接试一个 motion。 */
+  debugMotion(motion: string): void {
+    if (!this.connected) throw new Error("LVE 未连接");
+    this.startMotion(motion);
+  }
+
+  lastSent(): { msg: number; msgId: number; data?: unknown } | null {
+    return this.lastSentMessage;
+  }
+
+  lastResponse(): unknown {
+    return this.lastResponseMessage;
+  }
+
   private sendMessage(msg: number, data: unknown): void {
     const socket = this.socket;
     if (!socket || socket.readyState !== OPEN) return;
@@ -217,6 +293,7 @@ export class LveOutput implements AvatarOutput {
     const body = data === undefined
       ? { msg, msgId: this.messageId }
       : { msg, msgId: this.messageId, data };
+    this.lastSentMessage = body;
     socket.send(JSON.stringify(body));
   }
 
@@ -225,6 +302,7 @@ export class LveOutput implements AvatarOutput {
     if (typeof raw !== "string") return;
     try {
       const parsed = JSON.parse(raw) as { msg?: number; data?: unknown };
+      this.lastResponseMessage = parsed;
       if (parsed.msg === 10002) {
         for (const listener of this.listeners) {
           listener({ type: "motion", name: "model-event" });

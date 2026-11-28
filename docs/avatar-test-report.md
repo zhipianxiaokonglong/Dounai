@@ -81,6 +81,10 @@ C:\Users\Uanium\AppData\Local\Temp\opencode\lve-motion.png
 | 保存设置 | 通过 `dounai://avatar-settings` 事件立即重连 |
 | Tauri WebView 直连 | Dounai WebView2 网络进程直接连到 LVE `50240`，无代理 |
 | 默认映射 | state/emotion 映射已随连接传入，不再只有 SetModel |
+| standing talking 动作 | `talkingMotions` 每 4s 循环；离开 talking 清理定时器 |
+| 回合结束 | `default/degraded/thinking/wakeup` 发送 ClearExpression 并回 idle |
+| 调试面板 | 设置页可试 expId 0..7、motion，并显示 sent/recv |
+| JSON 校验 | 非法状态/表情/talking 配置不保存并提示 |
 
 ## 6. 单元/回归
 
@@ -88,9 +92,9 @@ C:\Users\Uanium\AppData\Local\Temp\opencode\lve-motion.png
 |---|---|
 | `npm run typecheck` | 通过 |
 | `npm run build` | 通过 |
-| `npm test`（默认） | 25 文件 / 221 用例：216 passed，5 skipped |
-| `npm test` + LVE 环境 | **221 passed** |
-| Avatar 相关单测 | 17 个通过 |
+| `npm test`（默认） | 26 文件 / 227 用例：222 passed，5 skipped |
+| `npm test` + LVE 环境 | **227 passed** |
+| Avatar 相关单测 | 23 个通过 |
 
 ## 7. 已知限制
 

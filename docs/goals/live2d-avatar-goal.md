@@ -57,6 +57,10 @@
 - [x] 模型 `SetModel`（`id` 槽位 + `.model.json` 路径）
 - [x] 情绪 → `SetExpression` / `ClearExpression`（expId 可由配置映射）
 - [x] 状态 → `StartMotion`（可配置）
+- [x] talking 期间持续动作（`talkingMotions`，默认每 4s）
+- [x] 回合结束 / 新回合清理表情与定时器
+- [x] 设置页调试面板：expId 0..7、motion、sent/recv
+- [x] 按模型用 JSON 覆盖 state/talking/expression 映射
 - [x] 健康检查与 logo 回退
 - [x] Node 直连 + `LveOutput` 真实链路测试
 - [x] 断线自动重连（重开 LVE 后自动发现新端口并恢复）
