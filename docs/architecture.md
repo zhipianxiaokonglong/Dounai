@@ -197,6 +197,28 @@ export interface AvatarContext {
 新增 `Live2DAvatarRenderer` / `SpriteAvatarRenderer` 时，只需实现同一接口并在
 `avatar/registry.ts` 注册，其余代码零改动。这条约定写进用户文档与开发文档。
 
+### 5.4 形象输出层（AvatarOutput）
+
+`AvatarRenderer` 只解决“在 DOM 里怎么画”。外部桌宠（Live2DViewerEX、VTube Studio、
+VSeeFace）不在 DOM 内渲染，因此新增 `AvatarOutput`：
+
+```text
+AvatarBus（去重 / 30Hz 节流 / fallback）
+  ├─ DomAvatarOutput（包装 AvatarRenderer，默认 logo）
+  ├─ LveOutput（Phase 2，本地 WebSocket）
+  └─ 后续 VtsOutput / WebLive2DOutput
+```
+
+约束：
+
+- `AvatarEvent` 只使用语义字段（state / emotion / speech / prosody / model / motion /
+  parameter），厂商命令名与参数名只出现在 driver 内部；
+- core 不出现厂商名；
+- 形象失败只影响形象，不影响聊天、语音、历史；
+- 默认音频仍由 Dounai 播放，避免与外部 viewer 双声。
+
+详见 `docs/avatar-protocol.md` 与 `docs/avatar-lve-protocol.md`。
+
 ## 6. 降级矩阵
 
 | 不可用模块 | 检测方式 | UI 表现 | 用户可做的 |

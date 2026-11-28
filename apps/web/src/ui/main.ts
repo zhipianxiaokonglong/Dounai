@@ -18,6 +18,8 @@ import {
   type TurnSnapshot,
 } from "@dounai/core";
 import { createAvatar, registerAvatar, DEFAULT_AVATAR_ID, type AvatarState } from "../avatar/types.js";
+import { AvatarBus } from "../avatar/bus.js";
+import { DomAvatarOutput } from "../avatar/output/dom.js";
 import { LogoAvatarRenderer } from "../avatar/renderers/logo.js";
 import { loadSettings, saveSettings } from "./settings.js";
 import { formatNotice } from "./notices.js";
@@ -186,8 +188,13 @@ function scheduleRender(snapshot: TurnSnapshot): void {
 
 function render(snapshot: TurnSnapshot, text: string): void {
   const avatarState = toAvatarState(snapshot.state);
-  avatar?.setState(avatarState);
-  avatar?.setEmotion(snapshot.emotion);
+  avatarBus?.send({ type: "state", state: avatarState, at: Date.now() });
+  avatarBus?.send({
+    type: "emotion",
+    emotion: snapshot.emotion,
+    intensity: 1,
+    at: Date.now(),
+  });
 
   el.app.dataset.state = snapshot.state;
   renderBadge(snapshot);
@@ -424,6 +431,7 @@ function toAvatarState(state: TurnSnapshot["state"]): AvatarState {
 
 let avatar = createAvatar(settings.avatarRenderer || DEFAULT_AVATAR_ID);
 if (!avatar) avatar = createAvatar(DEFAULT_AVATAR_ID);
+let avatarBus: AvatarBus | null = null;
 
 const avatarCtx = {
   getState: () => toAvatarState(lastSnapshot?.state ?? "default"),
@@ -434,12 +442,14 @@ const avatarCtx = {
 };
 
 if (avatar) {
-  void avatar.mount(el.avatarHost, avatarCtx);
   avatar.setTheme({
     accent: settings.theme.accent,
     surface: settings.theme.surface,
     dark: window.matchMedia("(prefers-color-scheme: dark)").matches,
   });
+  avatarBus = new AvatarBus([new DomAvatarOutput(avatar, el.avatarHost, avatarCtx)]);
+  // 连接失败不阻塞 UI：初始状态会先排队，成功后补发。
+  void avatarBus.connect({ driverId: avatar.id });
 }
 
 /* ------------------------------------------------------------------ */
@@ -464,7 +474,11 @@ function startSpeakingLoop(): void {
   const started = performance.now();
   const tick = (): void => {
     const t = (performance.now() - started) / 1000;
-    avatar?.setSpeakingLevel(0.18 + 0.18 * (0.5 + 0.5 * Math.sin(t * 14)));
+    avatarBus?.send({
+      type: "speech",
+      level: 0.18 + 0.18 * (0.5 + 0.5 * Math.sin(t * 14)),
+      audioTime: Number.isFinite(el.voice.currentTime) ? el.voice.currentTime : 0,
+    });
     levelRaf = requestAnimationFrame(tick);
   };
   levelRaf = requestAnimationFrame(tick);
@@ -473,7 +487,11 @@ function startSpeakingLoop(): void {
 function stopSpeakingLoop(): void {
   if (levelRaf) cancelAnimationFrame(levelRaf);
   levelRaf = 0;
-  avatar?.setSpeakingLevel(0);
+  avatarBus?.send({
+    type: "speech",
+    level: 0,
+    audioTime: Number.isFinite(el.voice.currentTime) ? el.voice.currentTime : 0,
+  });
 }
 
 el.voice.addEventListener("ended", () => {
