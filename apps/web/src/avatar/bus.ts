@@ -107,6 +107,12 @@ export class AvatarBus {
     if (output) await output.disconnect().catch(() => undefined);
   }
 
+  /** 重播/跳转后调用：允许 audioTime 从 0 重新开始。 */
+  resetSpeechClock(): void {
+    this.lastSpeechAt = Number.NEGATIVE_INFINITY;
+    this.lastAudioTime = Number.NEGATIVE_INFINITY;
+  }
+
   private activate(index: number, output: AvatarOutput): void {
     this.unsubscribe?.();
     this.active = index;

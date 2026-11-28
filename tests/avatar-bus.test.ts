@@ -41,6 +41,23 @@ describe("AvatarBus", () => {
     expect(primary.sent.map((event) => event.type)).toEqual(["speech", "speech"]);
   });
 
+  it("重播时 resetSpeechClock 允许 audioTime 从 0 重新开始", async () => {
+    let now = 1_000;
+    const primary = new FakeAvatarOutput();
+    const bus = new AvatarBus([primary], { now: () => now });
+    await bus.connect({ driverId: "fake" });
+
+    bus.send({ type: "speech", level: 0.4, audioTime: 5 });
+    now += 40;
+    bus.send({ type: "speech", level: 0.5, audioTime: 0.01 });
+    expect(primary.sent).toHaveLength(1);
+
+    bus.resetSpeechClock();
+    now += 40;
+    bus.send({ type: "speech", level: 0.5, audioTime: 0.01 });
+    expect(primary.sent).toHaveLength(2);
+  });
+
   it("连接失败时按顺序回退到下一个 driver", async () => {
     const primary = new FakeAvatarOutput({ id: "primary", failConnect: true });
     const fallback = new FakeAvatarOutput({ id: "fallback" });

@@ -471,6 +471,8 @@ let levelRaf = 0;
  */
 function startSpeakingLoop(): void {
   if (levelRaf) return;
+  // 重播/恢复时 audioTime 会回到 0，先清掉旧时钟。
+  avatarBus?.resetSpeechClock();
   const started = performance.now();
   const tick = (): void => {
     const t = (performance.now() - started) / 1000;
@@ -492,6 +494,7 @@ function stopSpeakingLoop(): void {
     level: 0,
     audioTime: Number.isFinite(el.voice.currentTime) ? el.voice.currentTime : 0,
   });
+  avatarBus?.resetSpeechClock();
 }
 
 el.voice.addEventListener("ended", () => {
