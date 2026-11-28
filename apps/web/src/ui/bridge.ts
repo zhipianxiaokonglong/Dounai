@@ -85,8 +85,19 @@ export async function invokeApp<T = unknown>(
   return (await invoke(command, args)) as T;
 }
 
-/** 向其他窗口广播应用事件（例如设置窗口 → 悬浮窗）。 */
-export async function emitAppEvent(event: string, payload?: unknown): Promise<void> {
+export interface LveDiscovery {
+  installDir: string;
+  port: number;
+  url: string;
+  defaultModel: string | null;
+}
+
+/** 通过 Rust 命令查找 Steam 下的 LVE 与当前 app_port。 */
+export async function discoverLve(): Promise<LveDiscovery> {
+  return invokeApp<LveDiscovery>("lve_discover");
+}
+
+/** 向其他窗口广播应用事件（例如设置窗口 → 悬浮窗）。 */export async function emitAppEvent(event: string, payload?: unknown): Promise<void> {
   const tauri = getTauri();
   if (!tauri?.event?.emit) return;
   try {

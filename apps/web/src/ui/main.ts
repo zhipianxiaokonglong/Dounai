@@ -32,6 +32,7 @@ import { LocalHistoryStore } from "./history.js";
 import { TurnRunner } from "./turn-runner.js";
 import {
   listenAppEvent,
+  discoverLve,
   mountTrayBridge,
   notifyPanelVisibility,
 } from "./bridge.js";
@@ -56,6 +57,7 @@ const el = {
   btnNewSession: must<HTMLButtonElement>("btn-new-session"),
   voice: must<HTMLAudioElement>("voice"),
   modelHint: must<HTMLElement>("model-hint"),
+  avatarStatus: must<HTMLElement>("avatar-status"),
   modelSelect: must<HTMLSelectElement>("model-select"),
   // 结构图要求的三路输入入口 + 提示词切换入口
   btnImage: must<HTMLButtonElement>("btn-image"),
@@ -452,20 +454,75 @@ if (avatar) {
     surface: settings.theme.surface,
     dark: window.matchMedia("(prefers-color-scheme: dark)").matches,
   });
-  avatarBus = new AvatarBus([
-    ...(settings.avatarDriver === "lve" ? [new LveOutput()] : []),
-    new DomAvatarOutput(avatar, el.avatarHost, avatarCtx),
-  ]);
-  // 连接失败不阻塞 UI：初始状态会先排队，成功后补发。
-  void avatarBus.connect({
-    driverId: settings.avatarDriver,
-    options: {
-      url: settings.lveUrl,
-      modelFile: settings.lveModelFile || undefined,
-      modelIndex: 0,
-      connectTimeoutMs: 2_000,
-    },
-  });
+  queueMicrotask(() => void connectAvatar());
+}
+
+let avatarConnecting = false;
+let avatarRetryAt = 0;
+let avatarRetryDelay = 5_000;
+
+function setAvatarStatus(text: string, tone: "" | "ok" | "warn" | "error" = ""): void {
+  el.avatarStatus.textContent = text;
+  el.avatarStatus.dataset.tone = tone;
+}
+
+function updateAvatarUi(): void {
+  const active = avatarBus?.currentOutput();
+  const activeId = active?.meta.id ?? "";
+  el.avatarHost.classList.toggle("avatar-host--external", activeId === "lve");
+  if (activeId === "lve") {
+    setAvatarStatus("Live2DViewerEX 已连接", "ok");
+  } else if (settings.avatarDriver === "lve") {
+    setAvatarStatus("LVE 未连接，已回退 Logo", "warn");
+  } else {
+    setAvatarStatus("");
+  }
+}
+
+async function resolveLveSettings(): Promise<void> {
+  if (settings.avatarDriver !== "lve") return;
+  // LVE 的 app_port 每次启动都可能变；每次重连都重新发现，避免死守旧端口。
+  try {
+    const found = await discoverLve();
+    settings.lveUrl = found.url;
+    if (!settings.lveModelFile && found.defaultModel) {
+      settings.lveModelFile = found.defaultModel;
+    }
+    saveSettings(settings);
+  } catch {
+    // 发现失败仍尝试当前手填地址；状态会显示回退原因。
+  }
+}
+
+async function connectAvatar(): Promise<void> {
+  if (!avatar || avatarConnecting) return;
+  avatarConnecting = true;
+  try {
+    await avatarBus?.disconnect();
+    await resolveLveSettings();
+
+    const dom = new DomAvatarOutput(avatar, el.avatarHost, avatarCtx);
+    const outputs = settings.avatarDriver === "lve" ? [new LveOutput(), dom] : [dom];
+    avatarBus = new AvatarBus(outputs);
+    const connection = await avatarBus.connect({
+      driverId: settings.avatarDriver,
+      options: {
+        url: settings.lveUrl || undefined,
+        modelFile: settings.lveModelFile || undefined,
+        modelIndex: 0,
+        stateMotions: settings.lveStateMotions,
+        expressionMap: settings.lveExpressionMap,
+        connectTimeoutMs: 2_000,
+      },
+    });
+    updateAvatarUi();
+    if (lastSnapshot) render(lastSnapshot, lastSnapshot.text);
+    if (!connection) setAvatarStatus("形象驱动不可用", "error");
+    avatarRetryAt = 0;
+    avatarRetryDelay = 5_000;
+  } finally {
+    avatarConnecting = false;
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -628,6 +685,28 @@ function restoreAudioSettings(): void {
     void audio.setSinkId(currentOutputDevice).catch(() => undefined);
   }
 }
+
+listenAppEvent("dounai://avatar-settings", () => {
+  Object.assign(settings, loadSettings());
+  void connectAvatar();
+});
+
+setInterval(async () => {
+  if (document.hidden || settings.avatarDriver !== "lve" || !avatarBus || avatarConnecting) {
+    return;
+  }
+  if (Date.now() < avatarRetryAt) return;
+  const activeId = avatarBus.currentOutput()?.meta.id;
+  const health = await avatarBus.health();
+  if (activeId === "lve" && health.ok) return;
+
+  await connectAvatar();
+  if (avatarBus?.currentOutput()?.meta.id !== "lve") {
+    avatarRetryAt = Date.now() + avatarRetryDelay;
+    avatarRetryDelay = Math.min(avatarRetryDelay * 2, 60_000);
+    updateAvatarUi();
+  }
+}, 10_000);
 
 listenAppEvent("dounai://audio-settings", (payload) => {
   void applyAudioSettings(payload);

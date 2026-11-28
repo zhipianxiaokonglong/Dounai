@@ -179,6 +179,24 @@ input[type="range"] {
   font: inherit;
 }
 
+input[type="text"],
+textarea {
+  width: 100%;
+  font: inherit;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+textarea {
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 select {
   appearance: none;
   border: 1px solid var(--border);

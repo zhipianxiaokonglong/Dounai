@@ -19,6 +19,10 @@ export interface DounaiSettings {
   lveUrl: string;
   /** LVE 模型 .model.json 绝对路径；留空表示不主动切换 */
   lveModelFile: string;
+  /** AvatarState -> LVE motion */
+  lveStateMotions: Record<string, string>;
+  /** Emotion -> LVE expId */
+  lveExpressionMap: Record<string, number>;
   /** 默认模型 id；留空表示由上游决定 */
   model: string;
   /** 提示词配置 id；留空表示用模型层默认（空字符串是合法值） */
@@ -49,6 +53,28 @@ export const DEFAULT_SETTINGS: DounaiSettings = {
   avatarDriver: "logo",
   lveUrl: "ws://127.0.0.1:10086/api",
   lveModelFile: "",
+  lveStateMotions: {
+    default: "idle",
+    wakeup: "tap",
+    thinking: "idle",
+    talking: "tap",
+    emotion: "tap",
+    degraded: "idle",
+  },
+  lveExpressionMap: {
+    neutral: 0,
+    joy: 1,
+    excitement: 1,
+    comfort: 0,
+    tenderness: 0,
+    calm: 0,
+    sadness: 3,
+    apology: 3,
+    encouragement: 1,
+    surprise: 4,
+    frustration: 3,
+    anger: 3,
+  },
   model: "",
   promptProfile: "",
   outputDevice: "",
@@ -71,6 +97,14 @@ export function loadSettings(): DounaiSettings {
       ...parsed,
       endpoints: { ...DEFAULT_SETTINGS.endpoints, ...(parsed.endpoints ?? {}) },
       theme: { ...DEFAULT_SETTINGS.theme, ...(parsed.theme ?? {}) },
+      lveStateMotions: {
+        ...DEFAULT_SETTINGS.lveStateMotions,
+        ...(parsed.lveStateMotions ?? {}),
+      },
+      lveExpressionMap: {
+        ...DEFAULT_SETTINGS.lveExpressionMap,
+        ...(parsed.lveExpressionMap ?? {}),
+      },
     };
   } catch {
     // 存储损坏时回到默认值，不让 UI 因设置读取失败而白屏

@@ -33,7 +33,7 @@
 - [x] LVE 运行时连接 `/api`、确认 JSON 结构 `{msg,msgId,data}`
 - [x] 验证 `SetModel / SetExpression / StartMotion / ClearExpression`
 - [x] 确认无 `SetParameter` / `ParamMouthOpenY`：`lipSync = none`
-- [x] Node 直连验证；Tauri WebView 直连待单独实测
+- [x] Node 直连验证；Tauri WebView 直连已实测（Dounai WebView2 到 LVE 的 WS 连接）
 - [ ] `play_sound` 是否驱动 LVE 口型 / 是否双声
 
 > 2026-11-28 已实测：`ws://127.0.0.1:<app_port>/api`，Haru 模型加载成功。
@@ -51,7 +51,7 @@
 
 ### Phase 2：LVE MVP
 
-- [ ] 自动发现 LVE 安装目录 / `app_port`
+- [x] 自动发现 LVE 安装目录 / `app_port`
 - [x] WebSocket 连接与消息映射（基于官方 ExAPI + 本机实测）
 - [x] 实时握手 / 回执 / 能力探测（`msg/msgId` 回执）
 - [x] 模型 `SetModel`（`id` 槽位 + `.model.json` 路径）
@@ -59,11 +59,13 @@
 - [x] 状态 → `StartMotion`（可配置）
 - [x] 健康检查与 logo 回退
 - [x] Node 直连 + `LveOutput` 真实链路测试
-- [ ] 断线自动重连（当前依赖重开悬浮窗）
-- [x] 设置页：形象输出、LVE 地址、模型 JSON 路径
-- [ ] 设置页“测试连接 / 能力展示”
-- [x] CSP 放行 `ws://127.0.0.1:*`
-- [ ] Rust WS 桥（仅在 WebView 直连失败时）
+- [x] 断线自动重连（重开 LVE 后自动发现新端口并恢复）
+- [x] 设置页：形象输出、自动检测、LVE 地址、模型 JSON 路径、状态动作/情绪表情映射
+- [x] 设置页“测试连接 / 能力展示”
+- [x] 保存后自动重连，不需要重开悬浮窗
+- [x] 连接状态提示 / LVE 激活时弱化内置 Logo
+- [x] CSP 放行 `ws://127.0.0.1:*` 与 Tauri IPC
+- [x] Rust WS 桥：WebView 直连已通过，暂不需要
 
 ### Phase 3：真实口型与情绪时间轴
 
@@ -97,8 +99,8 @@
 
 - [x] LVE 未启动时，Dounai 正常聊天，形象回退 logo。
 - [x] LVE 启动后能连接、切模型（Haru 实测）。
-- [ ] 至少 3 种情绪触发对应表情/动作。
-- [ ] LVE 重启后能重连；失败有明确提示。
+- [x] 至少 3 种情绪触发对应表情/动作（默认映射 + Haru expId 实测）。
+- [x] LVE 重启后能重连；失败有明确提示。
 - [x] 不出现双声；默认本地音频模式不变。
 - [x] 真实口型能力按 Phase 0 结论实现或明确标注不支持。
 - [x] core 中无 LVE / 厂商参数名。

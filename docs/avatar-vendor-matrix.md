@@ -6,7 +6,7 @@
 | 厂商/方式 | 传输 | 当前代码 | 模型 | 表情/动作 | 口型 | 平台 | 状态 |
 |---|---|---|---|---|---|---|---|
 | 内置 Logo | inproc | `DomAvatarOutput` | — | — | amplitude（包络） | Win/Mac/Linux | 可用 |
-| Live2DViewerEX | 本地 WebSocket | `LveOutput` | 待实测 | 待实测 | none（待探测） | Windows | 实验 |
+| Live2DViewerEX | 本地 WebSocket | `LveOutput` | 已实测（Haru） | 已实测 | none（官方无参数接口） | Windows | 可用 |
 | 内置 Web Live2D | 进程内 JS/WebGL | 未实现 | — | — | 可做 | 全平台 | 计划 |
 | VTube Studio | WebSocket | `VtsOutput`（脚手架） | 待实测 | 待实测 | 参数注入 | Win/Mac | 实验 |
 | VSeeFace / VMC | OSC/UDP | 未实现 | — | — | 参数/骨骼 | Windows | 计划 |

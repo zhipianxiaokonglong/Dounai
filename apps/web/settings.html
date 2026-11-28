@@ -103,8 +103,23 @@
           <input id="lve-model" type="text" placeholder="D:\...\haru.model.json" />
         </label>
 
+        <label class="field">
+          <span>状态 → 动作映射（JSON）</span>
+          <textarea id="lve-state-motions" rows="5" spellcheck="false"></textarea>
+        </label>
+
+        <label class="field">
+          <span>情绪 → 表情 ID 映射（JSON）</span>
+          <textarea id="lve-expression-map" rows="7" spellcheck="false"></textarea>
+        </label>
+
+        <div class="range-row">
+          <button id="lve-discover" class="btn" type="button">自动检测 LVE</button>
+          <button id="lve-test" class="btn btn--ghost" type="button">测试连接</button>
+        </div>
+
         <p class="hint" id="avatar-note">
-          协议仍在 Phase 0 探测；LVE 未连接时自动回退内置 Logo。修改后重开悬浮窗生效。
+          LVE 未连接时自动回退内置 Logo。修改后保存即尝试重连。
         </p>
       </section>
 

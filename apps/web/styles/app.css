@@ -315,6 +315,28 @@ body {
   white-space: nowrap;
 }
 
+.panel__avatar {
+  flex: 0 0 auto;
+  max-width: 150px;
+  font-size: 10px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.panel__avatar[data-tone="ok"] { color: #3fbf7f; }
+.panel__avatar[data-tone="warn"] { color: #d39a2c; }
+.panel__avatar[data-tone="error"] { color: #d45b5b; }
+
+.pet__avatar.avatar-host--external {
+  opacity: 0.15;
+  filter: grayscale(1);
+  transition: opacity 0.2s ease;
+}
+.pet__avatar.avatar-host--external:hover {
+  opacity: 0.6;
+}
+
 .icon-btn {
   border: none;
   background: transparent;

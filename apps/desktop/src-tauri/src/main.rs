@@ -19,6 +19,8 @@ use tauri::{
 
 mod admin;
 
+mod lve;
+
 mod proxy;
 
 const WIN_W: f64 = 360.0;
@@ -92,6 +94,7 @@ fn main() {
             hide_window,
             quit_app,
             admin::open_module_admin,
+            lve::lve_discover,
             proxy::upstream_request,
             proxy::upstream_request_stream,
         ])

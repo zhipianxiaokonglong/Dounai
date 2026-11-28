@@ -1,44 +1,91 @@
-# Live2D 桌宠配置（实验）
+# Live2D 桌宠配置
 
-> 状态：实验。Live2DViewerEX 的 ExAPI 协议仍在 Phase 0 探测；未连接时自动回退内置 Logo。
+> 状态：LVE `2026.2.19` 已实测；产品接线包含自动端口发现、映射、状态提示、保存重连、断线重连。
+> 平台：Windows（LVE 本身限制）。
 
 ## 1. 支持的驱动
 
 - **内置 Logo**：默认，始终可用。
-- **Live2DViewerEX（实验）**：通过本地 WebSocket 控制 LVE 的模型/表情/动作。
+- **Live2DViewerEX**：本地 WebSocket（ExAPI）。
 
-## 2. 配置 LVE
+## 2. 首次配置
 
 1. 手动启动 Live2DViewerEX。
 2. 打开 Dounai 设置 → 形象输出。
-3. 驱动选择 `Live2DViewerEX（实验）`。
-4. 填写 WebSocket 地址：
-   - 默认：`ws://127.0.0.1:10086/api`
-   - 若端口来自 `bin/app_port`（例如 `39358`），改为 `ws://127.0.0.1:39358/api`。
-5. 可选填写 LVE 模型 JSON 绝对路径（例如 `D:\...\haru.model.json`）。
-6. 保存后重开悬浮窗生效。
+3. 点 **「自动检测 LVE」**：
+   - 通过 Steam 注册表 / `libraryfolders.vdf` 找到 AppID `616720`；
+   - 读取 `bin/app_port`；
+   - 自动填入 `ws://127.0.0.1:<port>/api`；
+   - 自动填入默认 Haru 模型路径（若为空）。
+4. 点 **「测试连接」**：
+   - 成功会显示表情/动作/口型能力；
+   - 失败会显示具体原因。
+5. 驱动选择 `Live2DViewerEX`，保存。
 
-## 3. 行为
+保存后悬浮窗会立即断开旧连接并按新配置重连，不需要重开。
 
-- 连接成功：状态/情绪/模型/动作通过语义事件发给 LVE。
-- 连接失败/超时：自动回退内置 Logo，聊天、语音、历史不受影响。
-- 默认音频仍由 Dounai 播放；LVE 不接管声音，避免双声。
-- LVE 是否支持实时口型尚未确认；`LveOutput` 当前 `lipSync = "none"`。
+## 3. 映射
 
-## 4. 当前限制
+设置页提供两个 JSON 输入框，默认值针对 Haru：
 
-- 未自动发现 Steam 安装目录 / `app_port`，需要手填地址。
-- 未实现断线自动重连；LVE 重启后重开悬浮窗。
-- LVE 消息字段基于 ExApiLib 静态证据，实时抓帧后可能调整。
+```json
+{
+  "default": "idle",
+  "wakeup": "tap",
+  "thinking": "idle",
+  "talking": "tap",
+  "emotion": "tap",
+  "degraded": "idle"
+}
+```
+
+```json
+{
+  "neutral": 0,
+  "joy": 1,
+  "excitement": 1,
+  "comfort": 0,
+  "tenderness": 0,
+  "calm": 0,
+  "sadness": 3,
+  "apology": 3,
+  "encouragement": 1,
+  "surprise": 4,
+  "frustration": 3,
+  "anger": 3
+}
+```
+
+- 动作值格式：`idle` / `tap` / `tap:haru_m_01.mtn`。
+- 表情值是 Haru 的 `expId` 整数 0..7。
+- JSON 非法时设置页会提示，不会保存。
+- 其他模型请按模型自己的 motion group / expression 顺序调整。
+
+## 4. 运行表现
+
+- 连接成功：悬浮窗顶部显示 **「Live2DViewerEX 已连接」**；内置 Logo 被卸载并弱化。
+- 连接失败：显示 **「LVE 未连接，已回退 Logo」**；内置 Logo 恢复。
+- 发消息：
+  - `thinking` → `idle`
+  - `talking` → `tap`
+  - 情绪变化 → `SetExpression`
+- LVE 关闭：自动回退 Logo。
+- LVE 重开（端口可能变化）：每 10 秒重试，自动重新发现 `app_port` 并恢复连接。
+- 默认音频仍由 Dounai 播放，不会双声。
+
+## 5. 限制
+
+- LVE 官方 ExAPI 没有 `SetParameter`，所以 `lipSync = "none"`；目前不驱动逐帧口型。
+- `play_sound` 尚未启用；不要同时让 LVE 播音。
+- 模型列表目前只自动填 Haru 默认模型，Workshop 模型仍需手动填 `.model.json` 路径。
 - 不随产品分发 LVE / ExApiLib / 模型。
 
-## 5. 排错
+## 6. 排错
 
-| 现象 | 可能原因 |
+| 现象 | 处理 |
 |---|---|
-| 一直是 Logo | LVE 未启动、地址/端口不对、WebSocket 被 Origin/CSP 拦截 |
-| 连接成功但模型不变 | 模型 ID 不对，或 LVE 版本协议不同 |
-| 表情/动作不触发 | 模型没有对应 exp/motion，或映射未配置 |
-| 双声 | 不应发生；若出现请确认没有启用 viewer 音频模式 |
-
-实时协议结论见 `docs/avatar-lve-protocol.md`。
+| 自动检测失败 | 确认 LVE 已启动一次、Steam 安装完整；也可手填 `ws://127.0.0.1:<app_port>/api` |
+| 测试连接失败 | 检查 `bin/app_port` 是否变化、端口是否被防火墙拦截 |
+| 显示已连接但模型不动 | 检查映射 JSON、模型 motion/expression 名称 |
+| LVE 重启后短暂回退 | 等待 10–30 秒自动重连；后台会重新发现端口 |
+| 一直是 Logo | 设置里驱动是否仍为 Logo；或 LVE 未运行 |

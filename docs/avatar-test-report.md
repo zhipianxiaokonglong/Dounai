@@ -69,13 +69,26 @@ C:\Users\Uanium\AppData\Local\Temp\opencode\lve-motion.png
 
 通过。
 
-## 5. 单元/回归
+## 5. 产品接线测试
+
+| 场景 | 结果 |
+|---|---|
+| `lve_discover` 读取 Steam / `app_port` | 返回 `ws://127.0.0.1:50240/api` 与 Haru 路径 |
+| 设置页自动检测 | 地址自动填入，不需要手填 |
+| 默认配置连接 | 状态显示「Live2DViewerEX 已连接」，内置 Logo 卸下/弱化 |
+| 关闭 LVE | 回退 Logo，Dounai 不崩溃 |
+| 重开 LVE（端口变化） | 10–30 秒内自动发现新端口并恢复连接 |
+| 保存设置 | 通过 `dounai://avatar-settings` 事件立即重连 |
+| Tauri WebView 直连 | Dounai WebView2 网络进程直接连到 LVE `50240`，无代理 |
+| 默认映射 | state/emotion 映射已随连接传入，不再只有 SetModel |
+
+## 6. 单元/回归
 
 | 检查 | 结果 |
 |---|---|
 | `npm run typecheck` | 通过 |
 | `npm run build` | 通过 |
-| `npm test` | 24 文件 / 217 用例：198 passed，19 skipped |
+| `npm test` | 25 文件 / 221 用例：216 passed，5 skipped |
 | Avatar 相关单测 | 17 个通过 |
 
 ## 6. 已知限制
