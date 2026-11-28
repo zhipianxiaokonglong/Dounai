@@ -88,12 +88,13 @@ C:\Users\Uanium\AppData\Local\Temp\opencode\lve-motion.png
 |---|---|
 | `npm run typecheck` | 通过 |
 | `npm run build` | 通过 |
-| `npm test` | 25 文件 / 221 用例：216 passed，5 skipped |
+| `npm test`（默认） | 25 文件 / 221 用例：216 passed，5 skipped |
+| `npm test` + LVE 环境 | **221 passed** |
 | Avatar 相关单测 | 17 个通过 |
 
-## 6. 已知限制
+## 7. 已知限制
 
 - LVE 官方 API 没有 `SetParameter`，所以 `lipSync="none"`；目前是表情/动作，不是逐帧口型。
 - 长文本 TTS 偶发厂商超时；测试已对长文本增加一次重试。
 - `play_sound` 未启用，默认仍由 Dounai 播放，避免双声。
-- Tauri WebView 直连 LVE 尚未单独实测；Node 直连与 `LveOutput` 已通过。
+- VTS 仍只是 driver 脚手架，未接入设置页；本机未安装 VTS，无法实时验证。
