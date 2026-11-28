@@ -24,6 +24,7 @@ import { formatNotice } from "./notices.js";
 import { createHttpClient } from "./transport.js";
 import { createMediaResolver } from "./media.js";
 import { LocalSessionStore } from "./session-store.js";
+import { LocalHistoryStore } from "./history.js";
 import {
   listenAppEvent,
   mountTrayBridge,
@@ -118,6 +119,7 @@ let knownModels: ModelEntry[] = [];
  * 但为了让一个 ID 三层通用，这里统一生成 UUID。
  */
 const sessions = new LocalSessionStore();
+const history = new LocalHistoryStore();
 
 const orchestrator = new Orchestrator(
   adapters,
@@ -129,6 +131,56 @@ const orchestrator = new Orchestrator(
   },
   { sessions },
 );
+
+/* ------------------------------------------------------------------ */
+/* 历史记录（宿主侧，仅文本）                                          */
+/* ------------------------------------------------------------------ */
+
+function recordUser(text: string, modality: "text" | "image" | "audio"): void {
+  history.append(orchestrator.currentSessionId(), { role: "user", text, modality });
+}
+
+function recordAssistant(snapshot: TurnSnapshot): void {
+  if (!snapshot.text.trim()) return;
+  history.append(orchestrator.currentSessionId(), {
+    role: "assistant",
+    text: snapshot.text,
+    emotion: snapshot.emotion,
+    hadAudio: Boolean(snapshot.audioRef),
+  });
+}
+
+function appendRestoredAssistant(message: {
+  text: string;
+  hadAudio?: boolean;
+}): void {
+  el.emptyHint.hidden = true;
+  const bubble = document.createElement("div");
+  bubble.className = "bubble bubble--assistant";
+  const body = document.createElement("div");
+  body.className = "bubble__body";
+  body.textContent = message.text;
+  bubble.appendChild(body);
+  if (message.hadAudio) {
+    const footer = document.createElement("div");
+    footer.className = "bubble__footer bubble__footer--muted";
+    footer.textContent = "音频未保留，仅文本";
+    bubble.appendChild(footer);
+  }
+  el.stream.appendChild(bubble);
+}
+
+function restoreHistory(): void {
+  const messages = history.load(orchestrator.currentSessionId());
+  for (const message of messages) {
+    if (message.role === "user") {
+      appendUserBubble(message.text, message.modality ?? "text");
+    } else {
+      appendRestoredAssistant(message);
+    }
+  }
+  if (messages.length > 0) el.emptyHint.hidden = true;
+}
 
 /* ------------------------------------------------------------------ */
 /* 渲染：合并到单帧                                                    */
@@ -587,7 +639,13 @@ function startNewSession(): void {
   clearPendingImage();
   el.stream.replaceChildren(el.emptyHint);
   // core 负责重置回合状态并更换、持久化会话 ID
+  history.clear(orchestrator.currentSessionId());
   orchestrator.newSession();
+  // 旧音频不能跟着新会话继续播
+  lastAudioUrl = null;
+  el.voice.pause();
+  el.voice.removeAttribute("src");
+  stopSpeakingLoop();
   renderControls(lastSnapshot ?? idleSnapshot());
 }
 
@@ -817,6 +875,7 @@ async function send(raw: string): Promise<void> {
   el.input.value = "";
   renderControls(lastSnapshot ?? idleSnapshot());
   appendUserBubble(text, "text");
+  recordUser(text, "text");
   currentBubble = null;
 
   try {
@@ -824,6 +883,7 @@ async function send(raw: string): Promise<void> {
       { kind: "text", text },
       { promptProfile: resolvePromptProfile(), model: el.modelSelect.value || undefined },
     );
+    recordAssistant(snapshot);
     syncAudio(snapshot);
     if (!snapshot.audioRef) orchestrator.notifyTextSettled();
   } finally {
@@ -843,12 +903,11 @@ async function sendImage(file: File, caption = ""): Promise<void> {
   el.input.value = "";
   clearPendingImage();
   renderControls(lastSnapshot ?? idleSnapshot());
-  appendUserBubble(
-    text
-      ? `🖼 图片：${file.name || "粘贴的图片"}\n${text}`
-      : `🖼 图片：${file.name || "粘贴的图片"}`,
-    "image",
-  );
+  const bubbleText = text
+    ? `🖼 图片：${file.name || "粘贴的图片"}\n${text}`
+    : `🖼 图片：${file.name || "粘贴的图片"}`;
+  appendUserBubble(bubbleText, "image");
+  recordUser(bubbleText, "image");
   currentBubble = null;
 
   try {
@@ -866,6 +925,7 @@ async function sendImage(file: File, caption = ""): Promise<void> {
       },
       { promptProfile: resolvePromptProfile(), model: el.modelSelect.value || undefined },
     );
+    recordAssistant(snapshot);
     syncAudio(snapshot);
     if (!snapshot.audioRef) orchestrator.notifyTextSettled();
   } catch (error) {
@@ -923,6 +983,7 @@ async function sendAudio(blob: Blob): Promise<void> {
   busy = true;
   renderControls(lastSnapshot ?? idleSnapshot());
   appendUserBubble("🎙 语音消息", "audio");
+  recordUser("🎙 语音消息", "audio");
   currentBubble = null;
 
   try {
@@ -931,6 +992,7 @@ async function sendAudio(blob: Blob): Promise<void> {
       { kind: "audio", bytes, filename: "voice.webm", mime: "audio/webm", language: "zh" },
       { promptProfile: resolvePromptProfile(), model: el.modelSelect.value || undefined },
     );
+    recordAssistant(snapshot);
     syncAudio(snapshot);
     if (!snapshot.audioRef) orchestrator.notifyTextSettled();
   } catch (error) {
@@ -1053,6 +1115,7 @@ void (async () => {
   // 模型清单与探活并行拉取：清单失败不影响面板可用性
   await loadModels();
   restoreAudioSettings();
+  restoreHistory();
   if (lastSnapshot) render(lastSnapshot, "");
 
   // 无论上游是否就绪都展开面板：

@@ -17,7 +17,9 @@
     "test:watch": "vitest",
     "lint": "tsc --noEmit",
     "build:exe": "cd apps/desktop && tauri build --no-bundle",
-    "deploy:exe": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/deploy-exe.ps1"
+    "deploy:exe": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/deploy-exe.ps1",
+    "check:security": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-security.ps1",
+    "verify:artifacts": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-artifacts.ps1"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",

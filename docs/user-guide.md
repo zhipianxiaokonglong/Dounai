@@ -294,7 +294,8 @@ npm run dev
 
 # 构建前端 + 打包桌面应用
 npm run build
-npx tauri build
+npm run build:exe
+npm run deploy:exe
 ```
 
 测试：
@@ -306,6 +307,13 @@ npm run typecheck # 类型检查
 
 > 开发模式的代理会**移除 Origin 头**，这是有意为之——语音层会拒绝未列入白名单的
 > 浏览器来源。原因与原理见 `docs/cors-and-proxy.md`。
+
+### 10.1 历史与重播
+
+- 本地只保存文本与标签，不保存音频 URL；
+- 重开应用后历史仍在，但历史回答下方会标注「音频未保留，仅文本」；
+- 当前回合的语音可以在气泡下方点「🔊 重播」；
+- 新对话会清空当前会话的历史与旧音频。
 
 ---
 

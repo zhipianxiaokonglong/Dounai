@@ -3,7 +3,7 @@
 > 一款开源的 AI 情感助手——为孤独而有技术能力的你，提供有温度、且真正属于你自己的智能陪伴。
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-181%20cases-brightgreen)](docs/TEST_REPORT.md)
+[![Tests](https://img.shields.io/badge/tests-190%20cases-brightgreen)](docs/TEST_REPORT.md)
 ![Status](https://img.shields.io/badge/status-开发中-orange)
 
 **本仓库是 Dounai 的「组装层 + 桌面悬浮窗」**：它把输入层、模型层、语音层三个独立模块
@@ -253,8 +253,9 @@ npm run dev          # 开发模式：Vite 代理自动转发到三个上游
 打包为桌面应用（**必须用 `tauri build`**）：
 
 ```powershell
-npm run build                                  # 产出 dist/（前端资源）
-npx tauri build --no-bundle                    # 把 dist 嵌入 exe
+npm run build          # 产出根目录 dist/（前端资源）
+npm run build:exe      # 进入 apps/desktop 执行 tauri build --no-bundle
+npm run deploy:exe     # 复制到仓库根目录 dounai.exe
 # 产物：apps/desktop/src-tauri/target/release/dounai.exe  ≈ 8.10 MB
 ```
 
@@ -379,8 +380,10 @@ data: {"event_id":"…","session_id":"…","content":"完整文本","stream":fal
 ## 🧪 测试
 
 ```powershell
-npm test           # 181 个 JS/TS 用例（14 文件）；上游未启动时 integration 标记为 skipped
-npm run typecheck  # 类型检查
+npm test           # 190 个 JS/TS 用例（16 文件）；上游未启动时 integration 标记为 skipped
+npm run typecheck  # 类型检查 + core 边界检查
+npm run check:security    # 检查上游是否只监听回环
+npm run verify:artifacts  # 检查 exe 是否早于 HEAD / 是否误用旧包
 cargo test --release --manifest-path apps/desktop/src-tauri/Cargo.toml   # 14 个 Rust 单测
 ```
 
