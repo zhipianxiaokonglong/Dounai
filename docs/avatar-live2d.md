@@ -2,6 +2,63 @@
 
 > 状态：LVE `2026.2.19` 已实测；产品接线包含自动端口发现、映射、状态提示、保存重连、断线重连。
 > 平台：Windows（LVE 本身限制）。
+> 内置 Live2D 窗口（webl2d）：不依赖外部程序，在独立透明窗口内渲染，支持导入 VTS / Cubism 3/4/5 模型包。
+
+## 0. 内置 Live2D 窗口（webl2d）
+
+与 Live2DViewerEX 驱动并列的形象输出方式：Dounai 自己开一个透明、置顶、无边框的
+「Live2D 窗口」，用 pixi.js + pixi-live2d-display（Cubism 4 运行时，兼容 3/5 模型）渲染。
+不需要安装 LVE 或 VTube Studio。
+
+### 首次准备
+
+1. 在仓库根目录执行 `npm run setup:l2d`，下载 Cubism Core 运行时
+   （Live2D 专有许可，源码仓库不内置；分发构建产物时请遵守其许可条款）。
+2. 打开 Dounai 设置 → 形象输出 → 驱动选「内置 Live2D 窗口」。
+
+### 导入模型
+
+1. 面板点「导入模型包 (.zip)」或「导入模型文件夹」。
+2. 选择 VTube Studio / Live2D Cubism 导出的模型包（内含 `.model3.json` + `.moc3` + 贴图 + physics）。
+3. 导入即复制到应用数据目录 `l2d-models/<名称>/`，之后可删除原始文件。
+4. 点「读取模型清单」，校准「语义动作 → motion」「情绪 → 表情」映射，保存。
+
+注意：
+
+- 只支持 **Cubism 3 及以上**（`.model3.json` / `.moc3`）；Cubism 2（`.moc`）导入时会明确报错，与 VTS 一致。
+- 导入时扫描最浅层的 `.model3.json`；zip 内路径越界条目会被跳过（防 zip-slip），超过 300 MB 拒绝导入。
+- `.vtube.json`（VTS 自有配置）不读取；映射以 Cubism 标准清单为准。
+
+### 使用与交互
+
+- 窗口从托盘菜单「Live2D 窗口」或设置面板「打开 / 测试 Live2D 窗口」打开；
+  按住任意位置拖动窗口，滚轮缩放模型（自动记忆）。
+- 事件链路与 LVE 相同：状态 → idle/talking 动作（talking 自动循环 Idle 组）、
+  情绪 → 表情、语义动作 → motion（白名单 = 映射过的动作）。
+- **口型优于 LVE**：渲染发生在本窗口内，说话电平逐帧注入 `ParamMouthOpenY`（lipSync=envelope），
+  不需要模型声明 `lip_sync`，也不依赖 PlaySound。
+- 语音仍由 Dounai 播放（audioPlayback=host）；窗口关闭或模型未加载时自动回退内置 Logo。
+- 模型清单与映射保存在 `driverConfigs.webl2d`，与 LVE 的 `driverConfigs.lve` 互不影响。
+
+### 架构
+
+| 位置 | 职责 |
+|---|---|
+| `apps/web/l2d.html` + `apps/web/src/l2d/main.ts` | l2d 窗口：pixi 渲染、口型、拖动/缩放 |
+| `apps/web/src/avatar/output/webl2d.ts` | 主窗口侧驱动桥：拉起窗口、转发 `dounai://l2d-event`、等 `dounai://l2d-caps` |
+| `apps/web/src/avatar/output/webl2d-config.ts` | 配置归一化、清单解析、事件→指令翻译（纯函数，可单测） |
+| `apps/web/src/ui/drivers/webl2d/settings.ts` | 设置面板：导入、清单、映射校准 |
+| `apps/desktop/src-tauri/src/l2d.rs` | 模型导入（zip 解包/目录复制）、窗口状态、`l2d-window-open` |
+| `apps/web/public/vendor/live2dcubismcore.min.js` | Cubism Core（`npm run setup:l2d` 下载，不入库） |
+
+### 排错
+
+| 现象 | 处理 |
+|---|---|
+| 窗口显示「缺少 Cubism Core」 | 仓库根目录运行 `npm run setup:l2d` 后重开窗口 |
+| 模型加载失败 | 确认 zip 内有 `.model3.json`；Cubism 2 模型不支持 |
+| 窗口打开但不动 | 设置里选驱动「内置 Live2D 窗口」并保存；看窗口内错误浮层 |
+| 表情/动作不生效 | 面板先「读取模型清单」，映射保存后再试播；未映射 = 不声明能力 |
 
 ## 1. 支持的驱动
 

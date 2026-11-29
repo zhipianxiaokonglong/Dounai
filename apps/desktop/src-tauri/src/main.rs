@@ -21,6 +21,8 @@ mod admin;
 
 mod audio;
 
+mod l2d;
+
 mod lve;
 
 mod proxy;
@@ -61,6 +63,9 @@ fn main() {
             if argv.iter().any(|arg| arg == "--settings") {
                 let _ = open_settings_window(app);
             }
+            if argv.iter().any(|arg| arg == "--l2d") {
+                let _ = open_l2d_window(app);
+            }
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
                 let _ = window.set_focus();
@@ -69,6 +74,7 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             do_not_disturb: Mutex::new(false),
             always_on_top: Mutex::new(true),
@@ -86,6 +92,10 @@ fn main() {
             if std::env::args().any(|arg| arg == "--settings") {
                 let _ = open_settings_window(app.handle());
             }
+            // 同理：--l2d 直接打开内置 Live2D 窗口（脚本/调试用）。
+            if std::env::args().any(|arg| arg == "--l2d") {
+                let _ = open_l2d_window(app.handle());
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -98,6 +108,10 @@ fn main() {
             admin::open_module_admin,
             lve::lve_discover,
             lve::lve_model_manifest,
+            l2d::l2d_models_dir,
+            l2d::l2d_window_open,
+            l2d::l2d_window_state,
+            l2d::l2d_model_import,
             audio::spool_tts_audio,
             audio::spool_test_audio,
             proxy::upstream_request,
@@ -474,10 +488,11 @@ fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let dnd = MenuItem::with_id(app, "dnd", "勿扰模式", true, None::<&str>)?;
     let top = MenuItem::with_id(app, "top", "窗口置顶", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "设置", true, None::<&str>)?;
+    let l2d = MenuItem::with_id(app, "l2d", "Live2D 窗口", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "退出 Dounai", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
 
-    let menu = Menu::with_items(app, &[&toggle, &dnd, &top, &settings, &sep, &quit])?;
+    let menu = Menu::with_items(app, &[&toggle, &dnd, &top, &settings, &l2d, &sep, &quit])?;
 
     TrayIconBuilder::with_id("main")
         .icon(app.default_window_icon().cloned().unwrap_or_else(|| {
@@ -493,6 +508,9 @@ fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
             "top" => toggle_on_top(app),
             "settings" => {
                 let _ = open_settings_window(app);
+            }
+            "l2d" => {
+                let _ = open_l2d_window(app);
             }
             "quit" => app.exit(0),
             _ => {}
@@ -555,6 +573,38 @@ fn open_settings_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .resizable(true)
         .always_on_top(false)
         .skip_taskbar(false)
+        .visible(true)
+        .build()?;
+    Ok(())
+}
+
+/// 内置 Live2D 窗口：透明无边框置顶，由 webl2d 驱动按需打开。
+///
+/// 模型加载、口型、表情全部在这个窗口的页面里完成；主窗口只负责
+/// 通过 `dounai://l2d-event` 转发语义事件。关闭即销毁，driver 的
+/// 健康检查会重新拉起。
+fn open_l2d_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    if let Some(window) = app.get_webview_window("l2d") {
+        let _ = window.show();
+        let _ = window.set_focus();
+        return Ok(());
+    }
+
+    let mut builder =
+        tauri::WebviewWindowBuilder::new(app, "l2d", tauri::WebviewUrl::App("l2d.html".into()));
+    if let Some(dir) = std::env::var_os("WEBVIEW2_USER_DATA_FOLDER") {
+        builder = builder.data_directory(std::path::PathBuf::from(dir));
+    }
+    builder
+        .title("Dounai Live2D")
+        .inner_size(420.0, 560.0)
+        .min_inner_size(240.0, 320.0)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(true)
+        .shadow(false)
         .visible(true)
         .build()?;
     Ok(())

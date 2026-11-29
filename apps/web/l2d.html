@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dounai Live2D</title>
+    <link rel="stylesheet" href="./styles/l2d.css" />
+    <!-- Cubism Core 由 npm run setup:l2d 下载（Live2D 专有许可，不入库） -->
+    <script src="./vendor/live2dcubismcore.min.js"></script>
+  </head>
+  <body data-tauri-drag-region="deep">
+    <div id="l2d-stage"></div>
+    <div id="l2d-overlay" hidden>
+      <p id="l2d-overlay-title"></p>
+      <p id="l2d-overlay-detail"></p>
+    </div>
+    <script type="module" src="./src/l2d/main.ts"></script>
+  </body>
+</html>

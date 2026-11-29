@@ -7,9 +7,11 @@
 
 import type { AvatarOutput } from "./output/types.js";
 import { LveOutput } from "./output/lve.js";
+import { Webl2dOutput } from "./output/webl2d.js";
 import { readLveConfig } from "./output/lve-config.js";
 import { discoverLve } from "../ui/bridge.js";
 import { mountLveSettings } from "../ui/drivers/lve/settings.js";
+import { mountWebl2dSettings } from "../ui/drivers/webl2d/settings.js";
 
 export interface AvatarDriverSettingsContext {
   /** 当前适配器的私有配置（宿主原样保存，不解释） */
@@ -38,6 +40,13 @@ export const AVATAR_DRIVERS: AvatarDriverDescriptor[] = [
     label: "内置 Logo",
     external: false,
     create: () => null,
+  },
+  {
+    id: "webl2d",
+    label: "内置 Live2D 窗口",
+    external: false,
+    create: () => new Webl2dOutput(),
+    renderSettings: (host, ctx) => mountWebl2dSettings(host, ctx),
   },
   {
     id: "lve",

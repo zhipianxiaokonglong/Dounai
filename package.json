@@ -5,7 +5,9 @@
   "description": "Dounai — 开源 AI 情感助手 · 桌面悬浮窗组装层",
   "license": "GPL-3.0-or-later",
   "type": "module",
-  "workspaces": ["packages/*"],
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && npm run typecheck:core && npm run check:boundaries && vite build",
@@ -14,6 +16,7 @@
     "typecheck:core": "tsc -p packages/core/tsconfig.json --noEmit",
     "check:boundaries": "node scripts/check-boundaries.mjs",
     "check:contracts": "node scripts/check-contracts.mjs",
+    "setup:l2d": "node scripts/setup-l2d-core.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "tsc --noEmit",
@@ -29,6 +32,9 @@
     "vitest": "^2.1.4"
   },
   "dependencies": {
-    "@tauri-apps/cli": "^2.12.4"
+    "@pixi/unsafe-eval": "^6.5.10",
+    "@tauri-apps/cli": "^2.12.4",
+    "pixi-live2d-display": "^0.4.0",
+    "pixi.js": "^6.5.10"
   }
 }

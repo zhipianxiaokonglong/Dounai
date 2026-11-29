@@ -34,6 +34,7 @@ export default defineConfig({
       input: {
         main: fileURLToPath(new URL("./apps/web/index.html", import.meta.url)),
         settings: fileURLToPath(new URL("./apps/web/settings.html", import.meta.url)),
+        l2d: fileURLToPath(new URL("./apps/web/l2d.html", import.meta.url)),
       },
     },
   },

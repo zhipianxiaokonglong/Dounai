@@ -1,0 +1,60 @@
+/* l2d 独立窗口：全透明背景，模型占满，只留错误提示浮层。 */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  cursor: grab;
+}
+
+body:active {
+  cursor: grabbing;
+}
+
+#l2d-stage {
+  position: fixed;
+  inset: 0;
+}
+
+#l2d-stage canvas {
+  display: block;
+}
+
+#l2d-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  background: rgba(15, 18, 26, 0.72);
+  color: #e8ecf4;
+  font: 13px/1.6 system-ui, "Segoe UI", sans-serif;
+  border-radius: 14px;
+}
+
+#l2d-overlay[hidden] {
+  display: none;
+}
+
+#l2d-overlay-title {
+  margin: 0;
+  font-weight: 600;
+}
+
+#l2d-overlay-detail {
+  margin: 0;
+  opacity: 0.8;
+  white-space: pre-line;
+}

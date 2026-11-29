@@ -33,3 +33,7 @@ Thumbs.db
 /manifest.json
 # 启动日志（供用户反馈用，属于运行时数据）
 /dounai-startup.log
+# Live2D Cubism Core（Live2D 专有许可，npm run setup:l2d 下载，不入库）
+/apps/web/public/vendor/live2dcubismcore.min.js
+# 误在仓库根生成的 Tauri 构建目录（正确位置是 apps/desktop/src-tauri）
+/src-tauri/

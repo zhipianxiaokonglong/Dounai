@@ -5,6 +5,8 @@
  * 因此这里对 Tauri API 做能力探测，不存在时退化为纯前端行为。
  */
 
+import { buildAssetUrl } from "../asset-url.js";
+
 export interface TrayBridge {
   onTogglePanel(): void;
   onWake(): void;
@@ -176,4 +178,50 @@ export async function openModuleAdmin(moduleId: string): Promise<string> {
   }
   const result = await invoke("open_module_admin", { moduleId });
   return String(result);
+}
+
+/* ------------------------------------------------------------------ */
+/* Live2D 模型导入（webl2d 驱动）                                       */
+/* ------------------------------------------------------------------ */
+
+interface TauriDialogApi {
+  open?: (options: Record<string, unknown>) => Promise<unknown>;
+}
+
+function dialogApi(): TauriDialogApi | null {
+  const tauri = getTauri();
+  const dialog = (tauri as { dialog?: TauriDialogApi } | null)?.dialog;
+  return dialog ?? null;
+}
+
+/**
+ * 选择一个 Live2D 模型来源并返回本地路径。
+ *
+ * kind = "zip"：VTS / Cubism 导出的 .zip 包；kind = "folder"：解压后的模型目录。
+ * 浏览器预览下抛错，由调用方提示。
+ */
+export async function pickL2dModel(kind: "zip" | "folder"): Promise<string> {
+  const dialog = dialogApi();
+  if (!dialog?.open) throw new Error("当前环境没有文件选择桥接");
+  const options =
+    kind === "folder"
+      ? { directory: true, multiple: false, title: "选择模型文件夹" }
+      : {
+          multiple: false,
+          title: "选择 Live2D 模型包",
+          filters: [{ name: "Live2D 模型", extensions: ["zip"] }],
+        };
+  const picked = await dialog.open(options);
+  if (typeof picked !== "string" || !picked) {
+    throw new Error("未选择任何路径");
+  }
+  return picked;
+}
+
+/** 本地文件路径 → WebView 可加载的 asset URL（浏览器预览下原样返回）。 */
+export function convertAssetPath(path: string): string {
+  const tauri = getTauri();
+  const convert = (tauri as { core?: { convertFileSrc?: (path: string) => string } } | null)?.core
+    ?.convertFileSrc;
+  return buildAssetUrl(path, convert);
 }
