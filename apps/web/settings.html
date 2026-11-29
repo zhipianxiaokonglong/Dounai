@@ -82,64 +82,35 @@
       <section class="card">
         <div class="card-head">
           <h2>形象输出</h2>
-          <span class="subtle">Live2D 是 shell 的形象层，不是上游服务。</span>
+          <span class="subtle">语义层对外；展示器配置只属于当前适配器。</span>
         </div>
 
         <label class="field">
-          <span>驱动</span>
-          <select id="avatar-driver">
-            <option value="logo">内置 Logo</option>
-            <option value="lve">Live2DViewerEX（实验）</option>
-          </select>
+          <span>展示器</span>
+          <select id="avatar-driver"></select>
         </label>
 
-        <label class="field">
-          <span>LVE WebSocket</span>
-          <input id="lve-url" type="text" placeholder="ws://127.0.0.1:10086/api" />
-        </label>
+        <div id="avatar-driver-settings" class="avatar-driver-settings"></div>
 
-        <label class="field">
-          <span>LVE 模型 JSON 路径（可留空）</span>
-          <input id="lve-model" type="text" placeholder="D:\...\haru.model.json" />
-        </label>
-
-        <label class="field">
-          <span>状态 → 动作映射（JSON）</span>
-          <textarea id="lve-state-motions" rows="5" spellcheck="false"></textarea>
-        </label>
-
-        <label class="field">
-          <span>talking 循环动作（JSON 数组）</span>
-          <textarea id="lve-talking-motions" rows="3" spellcheck="false"></textarea>
-        </label>
-
-        <label class="field">
-          <span>语义动作 → motion 映射（JSON）</span>
-          <textarea id="lve-action-motions" rows="4" spellcheck="false"></textarea>
-        </label>
-
-        <label class="field">
-          <span>情绪 → 表情 ID 映射（JSON）</span>
-          <textarea id="lve-expression-map" rows="7" spellcheck="false"></textarea>
-        </label>
-
-        <div class="range-row">
-          <button id="lve-discover" class="btn" type="button">自动检测 LVE</button>
-          <button id="lve-test" class="btn btn--ghost" type="button">测试连接</button>
-        </div>
-
-        <div class="lve-debug" id="lve-debug">
-          <div class="subtle">调试：直接试表情 / 动作（需先“测试连接”）</div>
-          <div class="range-row" id="lve-exp-buttons"></div>
+        <details class="lve-advanced">
+          <summary>高级：当前适配器私有配置 JSON</summary>
+          <label class="field">
+            <span>driverConfigs（宿主只透传，不解释）</span>
+            <textarea id="avatar-config-json" rows="8" spellcheck="false"></textarea>
+          </label>
           <div class="range-row">
-            <input id="lve-debug-motion" type="text" value="tap" />
-            <button id="lve-debug-motion-run" class="btn btn--ghost" type="button">试动作</button>
+            <button id="avatar-config-save" class="btn btn--ghost" type="button">保存 JSON</button>
+            <button id="avatar-config-reload" class="btn btn--ghost" type="button">重新加载</button>
           </div>
-          <pre id="lve-debug-log" class="lve-debug__log"></pre>
-        </div>
+        </details>
+
+        <details class="lve-advanced">
+          <summary>调试：宿主动作计数（不含正文）</summary>
+          <pre class="lve-debug__log" id="avatar-debug-json">暂无数据</pre>
+        </details>
 
         <p class="hint" id="avatar-note">
-          LVE 未连接时自动回退内置 Logo。修改后保存即尝试重连。
+          适配器未连接时自动回退内置 Logo。修改后保存即请求悬浮窗重连。
         </p>
       </section>
 

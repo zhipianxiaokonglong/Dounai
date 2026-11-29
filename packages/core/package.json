@@ -17,6 +17,10 @@
       "types": "./src/orchestrator/index.ts",
       "import": "./src/orchestrator/index.ts"
     },
+    "./avatar": {
+      "types": "./src/avatar/contract.ts",
+      "import": "./src/avatar/contract.ts"
+    },
     "./ports": {
       "types": "./src/ports/http.ts",
       "import": "./src/ports/http.ts"

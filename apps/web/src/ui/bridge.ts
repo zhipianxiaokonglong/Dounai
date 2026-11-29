@@ -97,6 +97,44 @@ export async function discoverLve(): Promise<LveDiscovery> {
   return invokeApp<LveDiscovery>("lve_discover");
 }
 
+export interface LveMotionGroup {
+  group: string;
+  files: string[];
+}
+
+export interface LveExpressionEntry {
+  name: string;
+  file: string;
+}
+
+export interface LveModelManifest {
+  motions: LveMotionGroup[];
+  expressions: LveExpressionEntry[];
+  /** true / false / null（未声明） */
+  lipSync: boolean | null;
+}
+
+/** 读取 LVE 模型清单；只给 LVE 私有校准面板使用。 */
+export async function lveModelManifest(modelFile: string): Promise<LveModelManifest> {
+  return invokeApp<LveModelManifest>("lve_model_manifest", { modelFile });
+}
+
+export interface SpooledAudio {
+  path: string;
+  bytes: number;
+  contentType: string;
+}
+
+/** 把回环 TTS URL 下载到临时文件，供 LVE PlaySound 使用。 */
+export async function spoolTtsAudio(url: string): Promise<SpooledAudio> {
+  return invokeApp<SpooledAudio>("spool_tts_audio", { url });
+}
+
+/** 生成固定短试听音频（只用于校准面板）。 */
+export async function spoolTestAudio(): Promise<SpooledAudio> {
+  return invokeApp<SpooledAudio>("spool_test_audio");
+}
+
 /** 向其他窗口广播应用事件（例如设置窗口 → 悬浮窗）。 */export async function emitAppEvent(event: string, payload?: unknown): Promise<void> {
   const tauri = getTauri();
   if (!tauri?.event?.emit) return;

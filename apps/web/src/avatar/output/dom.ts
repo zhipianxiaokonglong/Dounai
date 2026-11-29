@@ -16,16 +16,20 @@ import type {
 } from "./types.js";
 
 const DOM_CAPABILITIES: AvatarCapabilities = {
-  expressions: false,
-  motions: false,
+  contractVersion: 1,
+  emotions: [],
+  actions: [],
   parameterOverride: false,
-  lipSync: "amplitude",
+  lipSync: "envelope",
   modelSwitch: false,
-  sceneSwitch: false,
-  prosody: false,
   maxRateHz: 60,
   platforms: ["win", "mac", "linux"],
   transport: "inproc",
+  // 旧 UI 兼容字段
+  expressions: false,
+  motions: false,
+  sceneSwitch: false,
+  prosody: false,
 };
 
 export class DomAvatarOutput implements AvatarOutput {
@@ -39,6 +43,8 @@ export class DomAvatarOutput implements AvatarOutput {
   ) {
     this.meta = {
       id: renderer.id,
+      label: renderer.displayName,
+      version: "1",
       displayName: renderer.displayName,
       description: "内置 DOM 形象（当前为产品 logo）",
       platforms: ["win", "mac", "linux"],

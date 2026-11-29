@@ -7,6 +7,8 @@
  *  - 缺失必填字段抛 ContractError，由调用方降级处理，绝不静默产出半成品。
  */
 
+import { AVATAR_ACTIONS, type AvatarActionId } from "../avatar/contract.js";
+
 export class ContractError extends Error {
   readonly source: string;
   readonly field: string;
@@ -382,7 +384,7 @@ export interface OutputTags {
  * it to a concrete motion/expression. Older model layers omit the field.
  */
 export interface AvatarAction {
-  id: string;
+  id: AvatarActionId;
   at: "start" | "end";
   intensity?: number;
 }
@@ -433,8 +435,14 @@ export function parseLLMEvent(raw: unknown, stream: boolean): LLMEvent {
   const actions: AvatarAction[] = [];
   for (const item of rawActions.slice(0, 8)) {
     if (!isRecord(item)) continue;
-    const id = str(item.id).trim().toLowerCase();
-    if (!/^[a-z0-9_-]{1,32}$/.test(id) || seenActions.has(id)) continue;
+    const rawId = str(item.id).trim().toLowerCase();
+    if (
+      !(AVATAR_ACTIONS as readonly string[]).includes(rawId) ||
+      seenActions.has(rawId)
+    ) {
+      continue;
+    }
+    const id = rawId as AvatarActionId;
     seenActions.add(id);
     const at = item.at === "end" ? "end" : "start";
     actions.push({

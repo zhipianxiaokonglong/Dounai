@@ -17,6 +17,11 @@
  * `SetModel` 需要 .model.json 的绝对路径。
  */
 
+import { AVATAR_ACTIONS, AVATAR_EMOTIONS } from "@dounai/core";
+import {
+  normalizeProfile,
+  type LveProfile,
+} from "./lve-config.js";
 import type {
   AvatarCapabilities,
   AvatarConfig,
@@ -24,6 +29,7 @@ import type {
   AvatarHealth,
   AvatarOutput,
   AvatarVendorMeta,
+  SpeechAudio,
 } from "./types.js";
 
 const MSG = {
@@ -58,8 +64,16 @@ export interface LveOutputOptions {
   modelIndex?: number;
   /** .model.json 绝对路径；留空则不主动切模型 */
   modelFile?: string;
-  /** emotion -> expId（int） */
-  expressionMap?: Record<string, number>;
+  /** true：使用 LVE 当前模型，不发送 SetModel（工坊模型默认） */
+  useCurrentModel?: boolean;
+  /** dounai：宿主播放；lve：LVE PlaySound + 口型 */
+  audioPlayback?: "dounai" | "lve";
+  /** 模型是否声明 lip_sync */
+  modelLipSync?: boolean | null;
+  /** emotion -> expId（int）或表情文件名 */
+  expressionMap?: Record<string, number | string>;
+  /** 表情文件名顺序；连接时把文件名解析成 expId */
+  expressionFiles?: string[];
   /** AvatarState -> motion，例如 idle / tap / tap:haru_m_01.mtn */
   stateMotions?: Record<string, string>;
   /** talking 期间循环动作；默认 ["tap", "idle"] */
@@ -68,6 +82,10 @@ export interface LveOutputOptions {
   talkingIntervalMs?: number;
   /** 语义动作 id -> motion；未配置的动作忽略 */
   actionMotions?: Record<string, string>;
+  /** 按模型保存的私有 profile */
+  profiles?: Record<string, LveProfile>;
+  /** 当前 profile id */
+  activeProfileId?: string;
   socketFactory?: LveSocketFactory;
   connectTimeoutMs?: number;
 }
@@ -77,12 +95,21 @@ function defaultSocket(url: string): LveSocket {
 }
 
 function readOptions(config: AvatarConfig): LveOutputOptions {
-  return (config.options ?? {}) as LveOutputOptions;
+  // 新路径：descriptor 把 driverConfigs.lve 放在 config.config；
+  // 旧路径/单测仍可用 config.options。
+  const raw =
+    (config.config && typeof config.config === "object"
+      ? config.config
+      : config.options) ?? {};
+  return raw as LveOutputOptions;
 }
 
 export class LveOutput implements AvatarOutput {
+  readonly external = true;
   readonly meta: AvatarVendorMeta = {
     id: "lve",
+    label: "Live2DViewerEX",
+    version: "1",
     displayName: "Live2DViewerEX",
     description: "通过本地 ExAPI WebSocket 控制 LVE 模型/表情/动作",
     platforms: ["win"],
@@ -92,11 +119,14 @@ export class LveOutput implements AvatarOutput {
   private socket: LveSocket | null = null;
   private config: AvatarConfig | null = null;
   private options: LveOutputOptions = {};
+  private profile!: LveProfile;
   private modelIndex = 0;
   private connected = false;
+  private talking = false;
   private messageId = 0;
   private talkingTimer: ReturnType<typeof setInterval> | null = null;
   private talkingIndex = 0;
+  private speechPlaying = false;
   /** `at=end` 的动作等到本轮 talking 结束再播。 */
   private pendingEndActions: string[] = [];
   private lastSentMessage: { msg: number; msgId: number; data?: unknown } | null = null;
@@ -105,8 +135,10 @@ export class LveOutput implements AvatarOutput {
 
   async connect(config: AvatarConfig): Promise<AvatarCapabilities> {
     this.stopTalkingLoop();
+    this.talking = false;
     this.config = config;
     this.options = readOptions(config);
+    this.profile = this.resolveProfile();
     this.modelIndex = this.options.modelIndex ?? 0;
 
     const url = this.options.url ?? `ws://127.0.0.1:${this.options.port ?? 10086}/api`;
@@ -152,17 +184,19 @@ export class LveOutput implements AvatarOutput {
     });
 
     this.connected = true;
-    if (this.options.modelFile) {
+    if (this.profile.source === "local" && this.profile.modelFile) {
       this.sendMessage(MSG.SetModel, {
         id: this.modelIndex,
-        file: this.options.modelFile,
+        file: this.profile.modelFile,
       });
     }
     return this.capabilities();
   }
 
   async disconnect(): Promise<void> {
+    await this.stopSpeech();
     this.connected = false;
+    this.talking = false;
     this.stopTalkingLoop();
     this.talkingIndex = 0;
     this.pendingEndActions = [];
@@ -179,11 +213,16 @@ export class LveOutput implements AvatarOutput {
     if (!this.connected) throw new Error("LVE 未连接");
     switch (event.type) {
       case "state": {
+        this.talking = event.state === "talking";
         if (event.state === "talking") {
           this.pendingEndActions = [];
-          const motion = this.options.stateMotions?.talking;
-          if (motion) this.startMotion(motion);
-          this.startTalkingLoop();
+          // LVE 播放语音时，talking 动作的嘴部关键帧会覆盖 lip_sync；
+          // 由 LVE 的 PlaySound 自己驱动口型，不再启动 talking 动作循环。
+          if (!this.usesAdapterAudio()) {
+            const motion = this.profile.stateMotions.talking;
+            if (motion) this.startMotion(motion);
+            this.startTalkingLoop();
+          }
           break;
         }
         this.stopTalkingLoop();
@@ -197,7 +236,7 @@ export class LveOutput implements AvatarOutput {
           // 新回合/回合结束都先清上一轮临时表情，避免表情卡住。
           this.clearExpression();
         }
-        const motion = this.options.stateMotions?.[event.state];
+        const motion = this.profile.stateMotions[event.state];
         if (motion) this.startMotion(motion);
         break;
       }
@@ -206,23 +245,31 @@ export class LveOutput implements AvatarOutput {
           this.clearExpression();
           break;
         }
-        const expId = this.options.expressionMap?.[event.emotion];
-        if (typeof expId === "number") {
+        const mapped = this.profile.expressionMap[event.emotion];
+        const expId = this.resolveExpressionId(mapped);
+        if (expId !== undefined) {
           this.sendMessage(MSG.SetExpression, { id: this.modelIndex, expId });
         }
         break;
       }
       case "model":
-        this.options.modelFile = event.modelId;
+        void this.stopSpeech();
+        this.profile = {
+          ...this.profile,
+          source: "local",
+          modelFile: event.modelId,
+        };
         this.sendMessage(MSG.SetModel, { id: this.modelIndex, file: event.modelId });
         break;
       case "motion":
         this.startMotion(event.name);
         break;
       case "action": {
-        const motion = this.options.actionMotions?.[event.id];
+        const motion = this.profile.actionMotions[event.id];
         if (!motion) break;
-        if (event.timing === "end") {
+        // 如果本轮 talking 已经结束（例如 final 与 default 同帧），
+        // at=end 已经没有“结束”可等，直接播放，避免拖到下一轮。
+        if (event.timing === "end" && this.talking) {
           this.pendingEndActions.push(motion);
           break;
         }
@@ -240,11 +287,71 @@ export class LveOutput implements AvatarOutput {
     return () => this.listeners.delete(listener);
   }
 
+  async playSpeech(audio: SpeechAudio): Promise<boolean> {
+    if (!this.connected) return false;
+    this.stopTalkingLoop();
+    const sent = this.sendMessage(MSG.PlaySound, {
+      id: this.modelIndex,
+      channel: 0,
+      volume: Math.min(1, Math.max(0, audio.volume)),
+      delay: 0,
+      loop: false,
+      type: 0,
+      sound: audio.path,
+    });
+    this.speechPlaying = sent;
+    return sent;
+  }
+
+  async stopSpeech(): Promise<void> {
+    if (!this.connected || !this.speechPlaying) return;
+    this.sendMessage(MSG.StopSound, { id: this.modelIndex, channel: 0 });
+    this.speechPlaying = false;
+  }
+
   async health(): Promise<AvatarHealth> {
     if (this.socket && this.socket.readyState === OPEN && this.connected) {
       return { ok: true };
     }
     return { ok: false, detail: "LVE 未连接" };
+  }
+
+  private usesAdapterAudio(): boolean {
+    return this.options.audioPlayback === "lve";
+  }
+
+  private resolveProfile(): LveProfile {
+    const profiles = this.options.profiles;
+    const activeId = this.options.activeProfileId;
+    const found =
+      (activeId && profiles ? profiles[activeId] : undefined) ??
+      (profiles ? Object.values(profiles)[0] : undefined);
+    if (found) return normalizeProfile(found, activeId || found.id || "default");
+    // 兼容直接传扁平 options 的单测/旧调用。
+    const legacyState = this.options.stateMotions ?? {};
+    const profile = normalizeProfile(
+      {
+        id: "legacy",
+        label: "legacy",
+        source:
+          this.options.useCurrentModel === true
+            ? "current"
+            : this.options.modelFile
+              ? "local"
+              : "current",
+        modelFile: this.options.modelFile,
+        lipSync: this.options.modelLipSync ?? null,
+        actionMotions: this.options.actionMotions,
+        expressionMap: this.options.expressionMap,
+        expressionFiles: this.options.expressionFiles,
+        stateMotions: legacyState,
+        talkingMotions: this.options.talkingMotions,
+        talkingIntervalMs: this.options.talkingIntervalMs,
+      },
+      "legacy",
+    );
+    // 直接 options 没有配置状态动作时，不额外注入默认 talking motion。
+    return { ...profile, stateMotions: { ...legacyState } };
   }
 
   private startMotion(motion: string): void {
@@ -257,9 +364,9 @@ export class LveOutput implements AvatarOutput {
 
   private startTalkingLoop(): void {
     this.stopTalkingLoop();
-    const motions = this.options.talkingMotions ?? ["tap", "idle"];
+    const motions = this.profile.talkingMotions;
     if (motions.length === 0) return;
-    const interval = this.options.talkingIntervalMs ?? 4_000;
+    const interval = this.profile.talkingIntervalMs ?? 4_000;
     if (!Number.isFinite(interval) || interval <= 0) return;
     this.talkingTimer = setInterval(() => {
       if (!this.connected) {
@@ -309,15 +416,16 @@ export class LveOutput implements AvatarOutput {
     return this.lastResponseMessage;
   }
 
-  private sendMessage(msg: number, data: unknown): void {
+  private sendMessage(msg: number, data: unknown): boolean {
     const socket = this.socket;
-    if (!socket || socket.readyState !== OPEN) return;
+    if (!socket || socket.readyState !== OPEN) return false;
     this.messageId += 1;
     const body = data === undefined
       ? { msg, msgId: this.messageId }
       : { msg, msgId: this.messageId, data };
     this.lastSentMessage = body;
     socket.send(JSON.stringify(body));
+    return true;
   }
 
   private handleMessage(event: unknown): void {
@@ -336,18 +444,41 @@ export class LveOutput implements AvatarOutput {
     }
   }
 
+  private resolveExpressionId(value: number | string | undefined): number | undefined {
+    if (typeof value === "number" && Number.isInteger(value) && value >= 0) {
+      return value;
+    }
+    if (typeof value !== "string" || !value) return undefined;
+    const index = this.profile.expressionFiles.findIndex(
+      (file) => file === value || file.endsWith(`/${value}`) || file.endsWith(`\\${value}`),
+    );
+    return index !== undefined && index >= 0 ? index : undefined;
+  }
+
   private capabilities(): AvatarCapabilities {
+    const actions = AVATAR_ACTIONS.filter((id) =>
+      Boolean(this.profile.actionMotions[id]),
+    );
+    const emotions = AVATAR_EMOTIONS.filter(
+      (emotion) => this.resolveExpressionId(this.profile.expressionMap[emotion]) !== undefined,
+    );
+    const adapterAudio = this.options.audioPlayback === "lve";
     return {
-      expressions: true,
-      motions: true,
+      contractVersion: 1,
+      actions: [...actions],
+      emotions: [...emotions],
       parameterOverride: false,
-      lipSync: "none",
-      modelSwitch: true,
-      sceneSwitch: false,
-      prosody: false,
+      lipSync: adapterAudio ? "vendor" : "none",
+      audioPlayback: adapterAudio ? "adapter" : "host",
+      modelSwitch: this.profile.source === "local",
       maxRateHz: 30,
       platforms: ["win"],
       transport: "ws",
+      // 旧 UI 兼容字段
+      expressions: emotions.length > 0,
+      motions: true,
+      sceneSwitch: false,
+      prosody: false,
     };
   }
 }

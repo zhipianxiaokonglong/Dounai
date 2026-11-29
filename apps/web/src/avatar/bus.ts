@@ -12,7 +12,33 @@ import type {
   AvatarEvent,
   AvatarHealth,
   AvatarOutput,
+  AvatarSemanticEvent,
 } from "./output/types.js";
+
+const ACTION_COOLDOWN_MS = 6_000;
+const MAX_ACTIONS_PER_TURN = 2;
+
+/**
+ * 宿主内部事件 → 对外语义事件。
+ *
+ * 对外契约只有 state/emotion/action；内部 speech 是音频电平流，
+ * 属于内置渲染器/未来的电平适配器，不进入厂商契约。
+ */
+function toSemantic(event: AvatarEvent): AvatarSemanticEvent | null {
+  switch (event.type) {
+    case "state":
+      return {
+        type: "state",
+        state: event.state === "emotion" ? "talking" : event.state,
+        at: event.at,
+      };
+    case "emotion":
+    case "action":
+      return event;
+    default:
+      return null;
+  }
+}
 
 export interface AvatarBusOptions {
   /** 便于测试注入；默认 Date.now */
@@ -40,6 +66,8 @@ export class AvatarBus {
   private lastSpeechAt = Number.NEGATIVE_INFINITY;
   private lastAudioTime = Number.NEGATIVE_INFINITY;
   private lastProsodyKey: string | null = null;
+  private readonly lastActionAt = new Map<string, number>();
+  private actionsThisTurn = 0;
 
   constructor(
     private readonly outputs: AvatarOutput[],
@@ -60,6 +88,8 @@ export class AvatarBus {
     this.lastSpeechAt = Number.NEGATIVE_INFINITY;
     this.lastAudioTime = Number.NEGATIVE_INFINITY;
     this.lastProsodyKey = null;
+    this.lastActionAt.clear();
+    this.actionsThisTurn = 0;
 
     for (let index = 0; index < this.outputs.length; index += 1) {
       const output = this.outputs[index];
@@ -76,14 +106,14 @@ export class AvatarBus {
     return null;
   }
 
-  send(event: AvatarEvent): void {
-    if (!this.shouldSend(event)) return;
+  send(event: AvatarEvent): boolean {
+    if (!this.shouldSend(event)) return false;
     if (!this.connected) {
       this.pending.push(event);
       if (this.pending.length > MAX_PENDING) this.pending.shift();
-      return;
+      return false;
     }
-    this.dispatch(event);
+    return this.dispatch(event);
   }
 
   onEvent(listener: (event: AvatarEvent) => void): () => void {
@@ -126,14 +156,19 @@ export class AvatarBus {
     for (const event of queued) this.dispatch(event);
   }
 
-  private dispatch(event: AvatarEvent): void {
+  private dispatch(event: AvatarEvent): boolean {
     const output = this.outputs[this.active];
-    if (!output) return;
+    if (!output) return false;
+    const payload = output.external ? toSemantic(event) : event;
+    if (!payload) return false;
     try {
-      output.send(event);
+      // toSemantic 只返回 state/emotion/action，均可被内部 AvatarEvent 接收。
+      output.send(payload as AvatarEvent);
+      return true;
     } catch {
       // 单个 driver 失败只影响形象：异步切到下一个，不阻塞调用方。
       void this.failover();
+      return false;
     }
   }
 
@@ -147,6 +182,8 @@ export class AvatarBus {
     this.lastState = null;
     this.lastEmotion = null;
     this.lastProsodyKey = null;
+    this.lastActionAt.clear();
+    this.actionsThisTurn = 0;
     for (let offset = 1; offset <= this.outputs.length; offset += 1) {
       const index = (failed + offset) % this.outputs.length;
       const output = this.outputs[index];
@@ -164,8 +201,21 @@ export class AvatarBus {
   private shouldSend(event: AvatarEvent): boolean {
     switch (event.type) {
       case "state": {
+        if (event.state === "thinking" || event.state === "wakeup") {
+          this.actionsThisTurn = 0;
+        }
         if (this.lastState === event.state) return false;
         this.lastState = event.state;
+        return true;
+      }
+      case "action": {
+        if (this.actionsThisTurn >= MAX_ACTIONS_PER_TURN) return false;
+        const key = event.id;
+        const last = this.lastActionAt.get(key) ?? Number.NEGATIVE_INFINITY;
+        const at = Number.isFinite(event.at) ? event.at : this.now();
+        if (at - last < ACTION_COOLDOWN_MS) return false;
+        this.lastActionAt.set(key, at);
+        this.actionsThisTurn += 1;
         return true;
       }
       case "emotion": {

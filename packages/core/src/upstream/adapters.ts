@@ -94,6 +94,8 @@ export const TIMEOUTS = {
   llmTotal: 120_000,
   outputSynthesis: 90_000,
   probe: 3_000,
+  /** /v1/models 的目录可能很大，不能用探针的 3s 超时 */
+  models: 10_000,
 } as const;
 
 /** 本地类型守卫：契约解析在 contracts 里，这里只用于适配器内部的宽松取值。 */
@@ -360,7 +362,7 @@ export class LLMAdapter {
       const res = await this.http.request({
         url: `${this.base}/v1/models`,
         method: "GET",
-        timeoutMs: TIMEOUTS.probe,
+        timeoutMs: TIMEOUTS.models,
       });
       if (res.status < 200 || res.status >= 400) {
         throw new UpstreamUnavailableError("omninexus", `HTTP ${res.status}`);

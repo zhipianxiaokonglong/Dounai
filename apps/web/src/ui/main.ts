@@ -14,13 +14,15 @@ import {
   Orchestrator,
   OutputAdapter,
   modelSupportsImage,
+  allowedActions,
   type ModelEntry,
   type TurnSnapshot,
 } from "@dounai/core";
+import type { AvatarCapabilities } from "../avatar/output/types.js";
 import { createAvatar, registerAvatar, DEFAULT_AVATAR_ID, type AvatarState } from "../avatar/types.js";
 import { AvatarBus } from "../avatar/bus.js";
 import { DomAvatarOutput } from "../avatar/output/dom.js";
-import { createAvatarDriver } from "../avatar/drivers.js";
+import { getAvatarDriver } from "../avatar/drivers.js";
 import { createAudioEnvelope } from "../audio/envelope.js";
 import { LogoAvatarRenderer } from "../avatar/renderers/logo.js";
 import { loadSettings, saveSettings } from "./settings.js";
@@ -32,10 +34,11 @@ import { LocalHistoryStore } from "./history.js";
 import { TurnRunner } from "./turn-runner.js";
 import {
   listenAppEvent,
-  discoverLve,
   mountTrayBridge,
   notifyPanelVisibility,
+  spoolTtsAudio,
 } from "./bridge.js";
+import { chooseAudioRoute } from "./audio-route.js";
 import { detectRuntime, resolveEndpoints } from "./runtime.js";
 
 registerAvatar("logo", () => new LogoAvatarRenderer());
@@ -106,6 +109,9 @@ let currentOutputDevice = settings.outputDevice ?? "";
 let currentVolume = settings.audioVolume ?? 1;
 /** 模型清单缓存（供发图前能力检查） */
 let knownModels: ModelEntry[] = [];
+let modelsLoading = false;
+/** 上一次探测到的模型层健康状态；用于恢复后自动重拉模型清单。 */
+let lastLlmHealthy: boolean | null = null;
 
 /**
  * 当前模型层**实际存在**的提示词配置 ID 集合（D-03）。
@@ -201,19 +207,34 @@ function render(snapshot: TurnSnapshot, text: string): void {
     intensity: snapshot.intensity ?? 1,
     at: Date.now(),
   });
-  if (snapshot.actions.length > 0 && snapshot.actions !== lastActionsRef) {
-    lastActionsRef = snapshot.actions;
-    for (const action of snapshot.actions) {
-      avatarBus?.send({
-        type: "action",
-        id: action.id,
-        timing: action.at,
-        intensity: action.intensity ?? 1,
-        at: Date.now(),
-      });
+  // 动作派发只看 actions 引用是否变化，不能绑定 state：
+  // final 与 notifyTextSettled 可能在同一帧合并，绑定 talking 会把动作丢掉。
+  const actions = snapshot.actions;
+  if (actions !== lastActionsRef) {
+    lastActionsRef = actions;
+    if (actions.length > 0 || snapshot.state === "talking") {
+      avatarDebug.finals += 1;
+      if (actions.length > 0) avatarDebug.finalsWithActions += 1;
     }
+    for (const action of actions) {
+      const mapped = adapterCaps?.actions.includes(action.id) ?? false;
+      avatarDebug.actionsReceived += 1;
+      if (mapped) avatarDebug.mapped += 1;
+      else avatarDebug.unmapped += 1;
+      avatarDebug.recent.unshift({ id: action.id, mapped });
+      avatarDebug.recent = avatarDebug.recent.slice(0, 5);
+      const sent =
+        avatarBus?.send({
+          type: "action",
+          id: action.id,
+          timing: action.at,
+          intensity: action.intensity ?? 1,
+          at: Date.now(),
+        }) ?? false;
+      if (sent) avatarDebug.actionsSent += 1;
+    }
+    if (actions.length > 0 || snapshot.state === "talking") writeAvatarDebug();
   }
-  if (snapshot.actions.length === 0) lastActionsRef = snapshot.actions;
   if (snapshot.prosody.length > 0) {
     avatarBus?.send({ type: "prosody", anchors: snapshot.prosody, at: Date.now() });
   }
@@ -384,21 +405,8 @@ function attachReplayButton(bubble: HTMLElement | null, url: string): void {
 
 /** 重播指定消息的语音：同一消息重复点击时从头播放。 */
 function playReplayAudio(url: string, button?: HTMLButtonElement): void {
-  if (el.voice.src !== url) {
-    el.voice.src = url;
-  } else {
-    try {
-      el.voice.currentTime = 0;
-    } catch {
-      // 元数据还没加载好时设置 currentTime 会抛错；此时本来就是从头播
-    }
-  }
-  void el.voice
-    .play()
-    .then(() => startSpeakingLoop())
-    .catch(() => {
-      if (button) button.title = "无法播放，请检查系统音频设备或语音层状态";
-    });
+  void button;
+  void playAudio(url);
 }
 
 /**
@@ -455,6 +463,40 @@ let avatar = createAvatar(settings.avatarRenderer || DEFAULT_AVATAR_ID);
 if (!avatar) avatar = createAvatar(DEFAULT_AVATAR_ID);
 let avatarBus: AvatarBus | null = null;
 
+interface AvatarDebugStats {
+  finals: number;
+  finalsWithActions: number;
+  actionsReceived: number;
+  actionsSent: number;
+  mapped: number;
+  unmapped: number;
+  capabilities: {
+    emotions: number;
+    actions: number;
+    audioPlayback: string | null;
+  };
+  recent: Array<{ id: string; mapped: boolean }>;
+}
+
+const avatarDebug: AvatarDebugStats = {
+  finals: 0,
+  finalsWithActions: 0,
+  actionsReceived: 0,
+  actionsSent: 0,
+  mapped: 0,
+  unmapped: 0,
+  capabilities: { emotions: 0, actions: 0, audioPlayback: null },
+  recent: [],
+};
+
+function writeAvatarDebug(): void {
+  try {
+    localStorage.setItem("dounai.avatar.debug", JSON.stringify(avatarDebug));
+  } catch {
+    // 调试统计失败不影响形象/聊天。
+  }
+}
+
 const avatarCtx = {
   getState: () => toAvatarState(lastSnapshot?.state ?? "default"),
   pulse: (kind: "wakeup" | "ack") => {
@@ -481,31 +523,25 @@ function setAvatarStatus(text: string, tone: "" | "ok" | "warn" | "error" = ""):
   el.avatarStatus.dataset.tone = tone;
 }
 
-function updateAvatarUi(): void {
-  const active = avatarBus?.currentOutput();
-  const activeId = active?.meta.id ?? "";
-  el.avatarHost.classList.toggle("avatar-host--external", activeId === "lve");
-  if (activeId === "lve") {
-    setAvatarStatus("Live2DViewerEX 已连接", "ok");
-  } else if (settings.avatarDriver === "lve") {
-    setAvatarStatus("LVE 未连接，已回退 Logo", "warn");
-  } else {
-    setAvatarStatus("");
-  }
+let adapterCaps: AvatarCapabilities | null = null;
+
+function activeDescriptor() {
+  return getAvatarDriver(settings.avatarDriver);
 }
 
-async function resolveLveSettings(): Promise<void> {
-  if (settings.avatarDriver !== "lve") return;
-  // LVE 的 app_port 每次启动都可能变；每次重连都重新发现，避免死守旧端口。
-  try {
-    const found = await discoverLve();
-    settings.lveUrl = found.url;
-    if (!settings.lveModelFile && found.defaultModel) {
-      settings.lveModelFile = found.defaultModel;
-    }
-    saveSettings(settings);
-  } catch {
-    // 发现失败仍尝试当前手填地址；状态会显示回退原因。
+function updateAvatarUi(): void {
+  const descriptor = activeDescriptor();
+  const external = Boolean(descriptor?.external);
+  const active = avatarBus?.currentOutput();
+  el.avatarHost.classList.toggle("avatar-host--external", external && Boolean(active));
+  if (!external) {
+    setAvatarStatus("");
+    return;
+  }
+  if (active && descriptor && active.meta.id === descriptor.id) {
+    setAvatarStatus(`${descriptor.label} 已连接`, "ok");
+  } else {
+    setAvatarStatus(`${descriptor?.label ?? "形象"} 未连接，已回退内置 Logo`, "warn");
   }
 }
 
@@ -514,25 +550,35 @@ async function connectAvatar(): Promise<void> {
   avatarConnecting = true;
   try {
     await avatarBus?.disconnect();
-    await resolveLveSettings();
+    adapterCaps = null;
+
+    const descriptor = activeDescriptor();
+    const raw: unknown = settings.driverConfigs[settings.avatarDriver] ?? {};
+    let prepared: unknown = raw;
+    if (descriptor?.prepare) {
+      try {
+        prepared = await descriptor.prepare(raw);
+      } catch {
+        // 动态发现失败仍使用当前配置；连接失败会回退 Logo。
+        prepared = raw;
+      }
+    }
 
     const dom = new DomAvatarOutput(avatar, el.avatarHost, avatarCtx);
-    const driver = createAvatarDriver(settings.avatarDriver);
+    const driver = descriptor?.create() ?? null;
     const outputs = driver ? [driver, dom] : [dom];
     avatarBus = new AvatarBus(outputs);
     const connection = await avatarBus.connect({
       driverId: settings.avatarDriver,
-      options: {
-        url: settings.lveUrl || undefined,
-        modelFile: settings.lveModelFile || undefined,
-        modelIndex: 0,
-        stateMotions: settings.lveStateMotions,
-        talkingMotions: settings.lveTalkingMotions,
-        actionMotions: settings.lveActionMotions,
-        expressionMap: settings.lveExpressionMap,
-        connectTimeoutMs: 2_000,
-      },
+      config: prepared,
     });
+    adapterCaps = connection?.capabilities ?? null;
+    avatarDebug.capabilities = {
+      emotions: adapterCaps?.emotions.length ?? 0,
+      actions: adapterCaps?.actions.length ?? 0,
+      audioPlayback: adapterCaps?.audioPlayback ?? null,
+    };
+    writeAvatarDebug();
     updateAvatarUi();
     if (lastSnapshot) render(lastSnapshot, lastSnapshot.text);
     if (!connection) setAvatarStatus("形象驱动不可用", "error");
@@ -604,9 +650,97 @@ el.voice.addEventListener("error", () => {
   orchestrator.notifyTextSettled();
 });
 
-function playAudio(url: string): void {
+let lveSpeechTimer: number | null = null;
+/** 每次播放请求的序号；新回合/停止会让旧请求在 await 后失效。 */
+let audioRequestId = 0;
+
+function stopLveSpeech(): void {
+  audioRequestId += 1;
+  if (lveSpeechTimer !== null) {
+    window.clearTimeout(lveSpeechTimer);
+    lveSpeechTimer = null;
+  }
+  const output = avatarBus?.currentOutput();
+  if (output?.stopSpeech) void output.stopSpeech();
+}
+
+/** 读取音频时长；失败返回 null（调用方回退 Dounai 播放）。 */
+function loadAudioDuration(url: string): Promise<number | null> {
+  return new Promise((resolve) => {
+    const audio = new Audio();
+    let settled = false;
+    const finish = (value: number | null): void => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      audio.removeAttribute("src");
+      resolve(value);
+    };
+    const timer = window.setTimeout(() => finish(null), 3_000);
+    audio.preload = "metadata";
+    audio.addEventListener("loadedmetadata", () => {
+      const ms = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration * 1000 : null;
+      finish(ms);
+    });
+    audio.addEventListener("error", () => finish(null));
+    audio.src = url;
+  });
+}
+
+async function playAudio(url: string): Promise<void> {
+  // 先停掉上一段（本地或 LVE），并让仍在 spool/取时长的旧调用失效。
+  stopLveSpeech();
+  el.voice.pause();
+  stopSpeakingLoop();
+  const requestId = ++audioRequestId;
+  const output = avatarBus?.currentOutput();
+  const route = chooseAudioRoute(adapterCaps, output ?? null);
+
+  if (route === "adapter" && output?.playSpeech) {
+    try {
+      const [spooled, durationMs] = await Promise.all([
+        spoolTtsAudio(url),
+        loadAudioDuration(url),
+      ]);
+      if (requestId !== audioRequestId) return;
+      if (durationMs === null) throw new Error("无法读取音频时长");
+      const sent = await output.playSpeech({
+        path: spooled.path,
+        durationMs,
+        volume: currentVolume,
+      });
+      if (requestId !== audioRequestId) {
+        void output.stopSpeech?.();
+        return;
+      }
+      if (!sent) throw new Error("LVE 未接受 PlaySound");
+      // LVE 模式绝不能同时让本地 <audio> 出声。
+      el.voice.pause();
+      el.voice.removeAttribute("src");
+      stopSpeakingLoop();
+      lveSpeechTimer = window.setTimeout(() => {
+        lveSpeechTimer = null;
+        orchestrator.notifyAudioEnded();
+      }, Math.max(0, durationMs) + 150);
+      return;
+    } catch {
+      if (requestId !== audioRequestId) return;
+      stopLveSpeech();
+      showBadge("LVE 播放失败，已回退本机播放", "warn");
+      window.setTimeout(() => hideBadge(), 4_000);
+    }
+  }
+
   // 声音直连扬声器；不再经过 Web Audio，避免 suspended 上下文截走音频。
-  el.voice.src = url;
+  if (el.voice.src !== url) {
+    el.voice.src = url;
+  } else {
+    try {
+      el.voice.currentTime = 0;
+    } catch {
+      // 元数据还没加载好时设置 currentTime 会抛错；此时本来就是从头播
+    }
+  }
   const playPromise = el.voice.play();
   if (playPromise) {
     playPromise
@@ -627,8 +761,10 @@ function syncAudio(snapshot: TurnSnapshot): void {
   if (url) attachReplayButton(currentBubble, url);
   if (url === lastAudioUrl) return;
   lastAudioUrl = url;
-  if (url) playAudio(url);
-  else {
+  if (url) {
+    void playAudio(url);
+  } else {
+    stopLveSpeech();
     el.voice.pause();
     el.voice.removeAttribute("src");
     stopSpeakingLoop();
@@ -710,21 +846,21 @@ listenAppEvent("dounai://avatar-settings", () => {
 });
 
 setInterval(async () => {
-  if (document.hidden || settings.avatarDriver !== "lve" || !avatarBus || avatarConnecting) {
+  const descriptor = activeDescriptor();
+  if (document.hidden || !descriptor?.external || !avatarBus || avatarConnecting) {
     return;
   }
   if (Date.now() < avatarRetryAt) return;
-  const activeId = avatarBus.currentOutput()?.meta.id;
   const health = await avatarBus.health();
-  if (activeId === "lve" && health.ok) return;
+  if (avatarBus.currentOutput()?.meta.id === descriptor.id && health.ok) return;
 
   await connectAvatar();
-  if (avatarBus?.currentOutput()?.meta.id !== "lve") {
+  if (avatarBus?.currentOutput()?.meta.id !== descriptor.id) {
     avatarRetryAt = Date.now() + avatarRetryDelay;
     avatarRetryDelay = Math.min(avatarRetryDelay * 2, 60_000);
     updateAvatarUi();
   }
-}, 10_000);
+}, 5_000);
 
 listenAppEvent("dounai://audio-settings", (payload) => {
   void applyAudioSettings(payload);
@@ -744,6 +880,8 @@ function openPanel(): void {
   // 状态条是上一次 probe 的结果，长时间收起后会过期（上游可能已被停掉）。
   // probe() 内部会 patch 快照并触发重渲染，无需在此手动 render。
   void orchestrator.probe();
+  // 启动竞态可能让首轮清单请求失败；展开面板时补一次。
+  void loadModels();
   // 模型层可能在使用期间新建/删除人格配置：每次展开都刷新下拉，
   // 否则悬浮窗永远看不到新人格。
   void loadPromptProfiles();
@@ -772,6 +910,7 @@ function startNewSession(): void {
   orchestrator.newSession();
   // 旧音频不能跟着新会话继续播
   lastAudioUrl = null;
+  stopLveSpeech();
   el.voice.pause();
   el.voice.removeAttribute("src");
   stopSpeakingLoop();
@@ -931,11 +1070,12 @@ function resolvePromptProfile(): string | undefined {
 }
 
 /**
- * 语义动作白名单：只把当前形象实际能映射的动作交给模型层旁路。
- * 没有映射时不发白名单，模型层仍可做情绪精修但不会生成动作。
+ * 语义动作白名单 = 规范集 ∩ 当前适配器能力。
+ * 未连接/未校准时不发白名单，模型层仍可做情绪精修但不会生成动作。
  */
 function resolveAvatarActions(): string[] | undefined {
-  const ids = Object.keys(settings.lveActionMotions ?? {}).slice(0, 16);
+  if (!adapterCaps) return undefined;
+  const ids = allowedActions(adapterCaps);
   return ids.length > 0 ? ids : undefined;
 }
 
@@ -946,6 +1086,8 @@ function currentModelSupportsImage(): boolean {
 
 /** 读取模型清单并渲染下拉。 */
 async function loadModels(): Promise<void> {
+  if (modelsLoading) return;
+  modelsLoading = true;
   try {
     knownModels = await orchestrator.listModels();
   } catch {
@@ -954,10 +1096,11 @@ async function loadModels(): Promise<void> {
     el.modelSelect.replaceChildren();
     const opt = document.createElement("option");
     opt.value = "";
-    opt.textContent = "模型层不可用";
+    opt.textContent = "模型清单未加载";
     el.modelSelect.appendChild(opt);
     el.modelSelect.disabled = true;
-    el.modelHint.textContent = "模型层不可用";
+    el.modelHint.textContent = "模型清单未加载，重新展开面板可重试";
+    modelsLoading = false;
     return;
   }
 
@@ -984,6 +1127,7 @@ async function loadModels(): Promise<void> {
   }
 
   updateModelHint();
+  modelsLoading = false;
 }
 
 function updateModelHint(): void {
@@ -1009,6 +1153,7 @@ async function send(raw: string): Promise<void> {
   const text = raw.trim();
   if (!text || busy) return;
 
+  stopLveSpeech();
   busy = true;
   el.input.value = "";
   renderControls(lastSnapshot ?? idleSnapshot());
@@ -1041,6 +1186,7 @@ async function send(raw: string): Promise<void> {
 async function sendImage(file: File, caption = ""): Promise<void> {
   if (busy) return;
   const text = caption.trim();
+  stopLveSpeech();
   busy = true;
   el.input.value = "";
   clearPendingImage();
@@ -1126,6 +1272,7 @@ async function toggleRecording(): Promise<void> {
 }
 
 async function sendAudio(blob: Blob): Promise<void> {
+  stopLveSpeech();
   busy = true;
   renderControls(lastSnapshot ?? idleSnapshot());
   appendUserBubble("🎙 语音消息", "audio");
@@ -1206,11 +1353,15 @@ mountTrayBridge({
   onDndChanged: (enabled) => {
     el.app.dataset.dnd = String(enabled);
     if (enabled) {
+      stopLveSpeech();
       el.voice.pause();
       stopSpeakingLoop();
     }
   },
-  onQuit: () => window.close(),
+  onQuit: () => {
+    stopLveSpeech();
+    window.close();
+  },
 });
 
 window.addEventListener("keydown", (event) => {
@@ -1239,6 +1390,9 @@ async function runProbe(): Promise<void> {
   probing = true;
   try {
     const health = await orchestrator.probe();
+    // 模型层从不可用恢复时重拉清单；启动竞态后不再永久显示“模型层不可用”。
+    if (health.llm && lastLlmHealthy !== true) void loadModels();
+    lastLlmHealthy = health.llm;
     const healthy = health.input && health.llm && health.output;
     // 有模块掉线时降低频率，恢复仍然能被发现，但不持续打上游。
     probeDelay = healthy ? 15_000 : 30_000;

@@ -56,6 +56,8 @@ function clamp01(value: number): number {
 export class VtsOutput implements AvatarOutput {
   readonly meta: AvatarVendorMeta = {
     id: "vts",
+    label: "VTube Studio",
+    version: "1",
     displayName: "VTube Studio",
     description: "VTube Studio 公开 WebSocket API（实验）",
     platforms: ["win", "mac"],
@@ -70,7 +72,12 @@ export class VtsOutput implements AvatarOutput {
   private readonly listeners = new Set<(event: AvatarEvent) => void>();
 
   async connect(config: AvatarConfig): Promise<AvatarCapabilities> {
-    this.options = (config.options ?? {}) as VtsOutputOptions;
+    // 新宿主把私有配置放在 config.config；旧单测仍用 config.options。
+    const raw =
+      config.config && typeof config.config === "object"
+        ? config.config
+        : config.options;
+    this.options = (raw ?? {}) as VtsOutputOptions;
     this.modelId = config.modelId ?? "";
     if (!this.options.token) {
       throw new Error("VTube Studio 需要先授权并填入 token");
@@ -215,16 +222,21 @@ export class VtsOutput implements AvatarOutput {
 
   private capabilities(): AvatarCapabilities {
     return {
-      expressions: true,
-      motions: false,
+      contractVersion: 1,
+      // 未校准前不向宿主声明任何情绪/动作能力。
+      emotions: [],
+      actions: [],
       parameterOverride: true,
-      lipSync: "amplitude",
+      lipSync: "envelope",
       modelSwitch: true,
-      sceneSwitch: false,
-      prosody: false,
       maxRateHz: 30,
       platforms: ["win", "mac"],
       transport: "ws",
+      // 旧 UI 兼容字段（实验适配器）
+      expressions: true,
+      motions: false,
+      sceneSwitch: false,
+      prosody: false,
     };
   }
 }

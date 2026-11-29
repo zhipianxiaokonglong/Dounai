@@ -9,6 +9,29 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct MotionGroup {
+    pub group: String,
+    pub files: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExpressionEntry {
+    pub name: String,
+    pub file: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelManifest {
+    pub motions: Vec<MotionGroup>,
+    pub expressions: Vec<ExpressionEntry>,
+    /// true / false / None（未声明）
+    pub lip_sync: Option<bool>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LveDiscovery {
     pub install_dir: String,
     pub port: u16,
@@ -37,6 +60,97 @@ pub fn lve_discover() -> Result<LveDiscovery, String> {
         "未找到 Live2DViewerEX（Steam AppID 616720）".into()
     } else {
         last_error
+    })
+}
+
+/// 读取 LVE 模型清单（motion 分组 + 表情文件）。
+///
+/// 只读 `.json`；返回值只给 LVE 私有校准面板，不进入全局状态。
+#[tauri::command]
+pub fn lve_model_manifest(model_file: String) -> Result<ModelManifest, String> {
+    let path = PathBuf::from(model_file.trim());
+    if path.as_os_str().is_empty() {
+        return Err("模型 JSON 路径不能为空".into());
+    }
+    if !path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| name.to_ascii_lowercase().ends_with(".json"))
+        .unwrap_or(false)
+    {
+        return Err("只接受 .json 模型文件".into());
+    }
+    let text = fs::read_to_string(&path)
+        .map_err(|e| format!("读取模型 {} 失败：{e}", path.display()))?;
+    let value: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| format!("解析模型 {} 失败：{e}", path.display()))?;
+
+    let references = value
+        .get("FileReferences")
+        .or_else(|| value.get("fileReferences"))
+        .unwrap_or(&value);
+    let motions_value = references.get("motions").or_else(|| value.get("motions"));
+    let mut motions = Vec::new();
+    if let Some(serde_json::Value::Object(groups)) = motions_value {
+        for (group, entries) in groups {
+            let files = entries
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.get("file").and_then(|file| file.as_str()))
+                        .map(|file| file.to_string())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            if !files.is_empty() {
+                motions.push(MotionGroup {
+                    group: group.clone(),
+                    files,
+                });
+            }
+        }
+    }
+
+    let expressions_value = references
+        .get("expressions")
+        .or_else(|| value.get("expressions"));
+    let mut expressions = Vec::new();
+    if let Some(serde_json::Value::Array(items)) = expressions_value {
+        for item in items {
+            let file = item.get("file").and_then(|file| file.as_str()).unwrap_or("");
+            if file.is_empty() {
+                continue;
+            }
+            let name = item
+                .get("name")
+                .and_then(|name| name.as_str())
+                .unwrap_or(file);
+            expressions.push(ExpressionEntry {
+                name: name.to_string(),
+                file: file.to_string(),
+            });
+        }
+    }
+
+    let lip_sync = references
+        .get("lip_sync")
+        .or_else(|| value.get("lip_sync"))
+        .and_then(|value| match value {
+            serde_json::Value::Bool(value) => Some(*value),
+            serde_json::Value::String(value) => match value.to_ascii_lowercase().as_str() {
+                "true" | "1" | "yes" => Some(true),
+                "false" | "0" | "no" => Some(false),
+                _ => None,
+            },
+            _ => None,
+        });
+
+    motions.sort_by(|a, b| a.group.cmp(&b.group));
+    Ok(ModelManifest {
+        motions,
+        expressions,
+        lip_sync,
     })
 }
 

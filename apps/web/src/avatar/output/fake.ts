@@ -17,23 +17,29 @@ export interface FakeAvatarOptions {
   capabilities?: Partial<AvatarCapabilities>;
   failConnect?: boolean;
   failSend?: boolean;
+  external?: boolean;
 }
 
 const BASE_CAPABILITIES: AvatarCapabilities = {
-  expressions: true,
-  motions: true,
+  contractVersion: 1,
+  emotions: [],
+  actions: [],
   parameterOverride: false,
   lipSync: "none",
   modelSwitch: true,
-  sceneSwitch: false,
-  prosody: true,
   maxRateHz: 30,
   platforms: ["win", "mac", "linux"],
   transport: "inproc",
+  // 旧测试/旧 UI 兼容字段
+  expressions: true,
+  motions: true,
+  sceneSwitch: false,
+  prosody: true,
 };
 
 export class FakeAvatarOutput implements AvatarOutput {
   readonly meta: AvatarVendorMeta;
+  readonly external: boolean;
   readonly sent: AvatarEvent[] = [];
   connected = false;
   failConnect: boolean;
@@ -44,6 +50,8 @@ export class FakeAvatarOutput implements AvatarOutput {
   constructor(options: FakeAvatarOptions = {}) {
     this.meta = {
       id: options.id ?? "fake",
+      label: options.displayName ?? "Fake Avatar",
+      version: "1",
       displayName: options.displayName ?? "Fake Avatar",
       description: "测试用形象 driver",
       platforms: ["win", "mac", "linux"],
@@ -52,6 +60,7 @@ export class FakeAvatarOutput implements AvatarOutput {
     this.capabilities = { ...BASE_CAPABILITIES, ...options.capabilities };
     this.failConnect = options.failConnect ?? false;
     this.failSend = options.failSend ?? false;
+    this.external = options.external ?? false;
   }
 
   async connect(_config: AvatarConfig): Promise<AvatarCapabilities> {

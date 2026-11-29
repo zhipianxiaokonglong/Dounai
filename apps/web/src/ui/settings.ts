@@ -3,7 +3,17 @@
  *
  * 隐私约束：设置里**不**保存任何 API 密钥——密钥只存在于上游模块自己的环境变量里。
  * 这里只存端点地址、形象选择与外观偏好。
+ *
+ * 形象配置边界：
+ *  - 顶层只有 `avatarDriver`（id）与 `driverConfigs`（每个适配器私有）；
+ *  - LVE 的 url / modelFile / motion / expId 只存在于 `driverConfigs.lve`；
+ *  - 旧版 `lve*` 顶层字段只在迁移时读取，不再写回。
  */
+
+import {
+  DEFAULT_LVE_CONFIG,
+  readLveConfig,
+} from "../avatar/output/lve-config.js";
 
 export interface DounaiSettings {
   endpoints: {
@@ -13,20 +23,10 @@ export interface DounaiSettings {
   };
   /** 形象渲染器 id；见 src/avatar/types.ts */
   avatarRenderer: string;
-  /** 形象输出驱动：内置 logo / Live2DViewerEX */
-  avatarDriver: "logo" | "lve";
-  /** LVE 本地 WebSocket 地址 */
-  lveUrl: string;
-  /** LVE 模型 .model.json 绝对路径；留空表示不主动切换 */
-  lveModelFile: string;
-  /** AvatarState -> LVE motion */
-  lveStateMotions: Record<string, string>;
-  /** talking 期间循环动作 */
-  lveTalkingMotions: string[];
-  /** 语义动作 id -> LVE motion（模型层旁路输出） */
-  lveActionMotions: Record<string, string>;
-  /** Emotion -> LVE expId */
-  lveExpressionMap: Record<string, number>;
+  /** 形象输出适配器 id：内置 logo / Live2DViewerEX / 未来第三方 */
+  avatarDriver: string;
+  /** 每个适配器自己的私有配置；宿主只透传，不解释 */
+  driverConfigs: Record<string, unknown>;
   /** 默认模型 id；留空表示由上游决定 */
   model: string;
   /** 提示词配置 id；留空表示用模型层默认（空字符串是合法值） */
@@ -45,7 +45,32 @@ export interface DounaiSettings {
   hotkey: string;
 }
 
+/** 仅用于读取旧 localStorage 的一次性迁移。 */
+interface LegacySettings extends Partial<DounaiSettings> {
+  /** @deprecated 迁移到 driverConfigs.lve.url */
+  lveUrl?: string;
+  /** @deprecated 迁移到 driverConfigs.lve.modelFile */
+  lveModelFile?: string;
+  /** @deprecated 迁移到 driverConfigs.lve.stateMotions */
+  lveStateMotions?: Record<string, string>;
+  /** @deprecated 迁移到 driverConfigs.lve.talkingMotions */
+  lveTalkingMotions?: string[];
+  /** @deprecated 迁移到 driverConfigs.lve.actionMotions */
+  lveActionMotions?: Record<string, string>;
+  /** @deprecated 迁移到 driverConfigs.lve.expressionMap */
+  lveExpressionMap?: Record<string, number>;
+}
+
 const STORAGE_KEY = "dounai.settings.v1";
+
+const LEGACY_KEYS = [
+  "lveUrl",
+  "lveModelFile",
+  "lveStateMotions",
+  "lveTalkingMotions",
+  "lveActionMotions",
+  "lveExpressionMap",
+] as const;
 
 export const DEFAULT_SETTINGS: DounaiSettings = {
   endpoints: {
@@ -55,36 +80,8 @@ export const DEFAULT_SETTINGS: DounaiSettings = {
   },
   avatarRenderer: "logo",
   avatarDriver: "logo",
-  lveUrl: "ws://127.0.0.1:10086/api",
-  lveModelFile: "",
-  lveStateMotions: {
-    default: "idle",
-    wakeup: "tap",
-    thinking: "idle",
-    talking: "tap",
-    emotion: "tap",
-    degraded: "idle",
-  },
-  lveTalkingMotions: ["tap", "idle"],
-  lveActionMotions: {
-    comfort: "tap",
-    nod: "tap",
-    wave: "tap",
-    shy: "tap",
-  },
-  lveExpressionMap: {
-    neutral: 0,
-    joy: 1,
-    excitement: 1,
-    comfort: 0,
-    tenderness: 0,
-    calm: 0,
-    sadness: 3,
-    apology: 3,
-    encouragement: 1,
-    surprise: 4,
-    frustration: 3,
-    anger: 3,
+  driverConfigs: {
+    lve: readLveConfig({}),
   },
   model: "",
   promptProfile: "",
@@ -98,35 +95,52 @@ export const DEFAULT_SETTINGS: DounaiSettings = {
   hotkey: "Ctrl+Alt+D",
 };
 
+function migrateDriverConfigs(parsed: LegacySettings): Record<string, unknown> {
+  const configs: Record<string, unknown> = {
+    ...(parsed.driverConfigs ?? {}),
+  };
+  if (configs.lve === undefined) {
+    const legacy: Record<string, unknown> = {
+      url: parsed.lveUrl ?? DEFAULT_LVE_CONFIG.url,
+      // 工坊模型无法程序化切换；迁移后默认沿用当前模型。
+      useCurrentModel: true,
+      modelFile: parsed.lveModelFile ?? "",
+      actionMotions: parsed.lveActionMotions ?? {},
+      // 旧版 expId 与具体模型绑定，跨模型复用会串表情；迁移时清空，强制重新校准。
+      expressionMap: {},
+      stateMotions: parsed.lveStateMotions ?? {},
+      talkingMotions: parsed.lveTalkingMotions ?? ["tap", "idle"],
+    };
+    configs.lve = readLveConfig(legacy);
+  } else {
+    configs.lve = readLveConfig(configs.lve);
+  }
+  return configs;
+}
+
 export function loadSettings(): DounaiSettings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS };
-    const parsed = JSON.parse(raw) as Partial<DounaiSettings>;
+    if (!raw) return { ...DEFAULT_SETTINGS, driverConfigs: migrateDriverConfigs({}) };
+    const parsed = JSON.parse(raw) as LegacySettings;
+    const driverConfigs = migrateDriverConfigs(parsed);
+    // 旧顶层字段不再进入新对象；一次性迁移后只保留 driverConfigs。
+    for (const key of LEGACY_KEYS) delete (parsed as Record<string, unknown>)[key];
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      driverConfigs,
       endpoints: { ...DEFAULT_SETTINGS.endpoints, ...(parsed.endpoints ?? {}) },
       theme: { ...DEFAULT_SETTINGS.theme, ...(parsed.theme ?? {}) },
-      lveStateMotions: {
-        ...DEFAULT_SETTINGS.lveStateMotions,
-        ...(parsed.lveStateMotions ?? {}),
-      },
-      lveActionMotions: {
-        ...DEFAULT_SETTINGS.lveActionMotions,
-        ...(parsed.lveActionMotions ?? {}),
-      },
-      lveExpressionMap: {
-        ...DEFAULT_SETTINGS.lveExpressionMap,
-        ...(parsed.lveExpressionMap ?? {}),
-      },
     };
   } catch {
     // 存储损坏时回到默认值，不让 UI 因设置读取失败而白屏
-    return { ...DEFAULT_SETTINGS };
+    return { ...DEFAULT_SETTINGS, driverConfigs: migrateDriverConfigs({}) };
   }
 }
 
 export function saveSettings(next: DounaiSettings): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  const clean = { ...next } as Record<string, unknown>;
+  for (const key of LEGACY_KEYS) delete clean[key];
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
 }

@@ -141,11 +141,134 @@ describe("LveOutput", () => {
     await output.disconnect();
   });
 
+  it("talking 已结束时到达的 at=end 直接播放", async () => {
+    const socket = new FakeLveSocket();
+    const { output } = await connect(socket, {
+      actionMotions: { nod: "tap:custom.mtn" },
+    });
+    output.send({ type: "state", state: "default", at: 1 });
+    output.send({ type: "action", id: "nod", timing: "end", intensity: 1, at: 2 });
+    const motions = socket
+      .parsed()
+      .filter((m) => m.msg === 13200)
+      .map((m) => (m.data as { mtn: string }).mtn);
+    expect(motions.at(-1)).toBe("tap:custom.mtn");
+    await output.disconnect();
+  });
+
+  it("audioPlayback=lve 时声明 adapter 能力与 vendor 口型", async () => {
+    const socket = new FakeLveSocket();
+    const { output, capabilities } = await connect(socket, { audioPlayback: "lve" });
+    expect(capabilities.audioPlayback).toBe("adapter");
+    expect(capabilities.lipSync).toBe("vendor");
+    await output.disconnect();
+  });
+
+  it("LVE 播放模式不启动 talking 动作，避免覆盖 lip_sync", async () => {
+    const socket = new FakeLveSocket();
+    const { output } = await connect(socket, {
+      audioPlayback: "lve",
+      stateMotions: { talking: "tap" },
+    });
+    output.send({ type: "state", state: "talking", at: 1 });
+    expect(socket.parsed().filter((m) => m.msg === 13200)).toHaveLength(0);
+    await output.disconnect();
+  });
+
+  it("playSpeech/stopSpeech 发送 13500/13501", async () => {
+    const socket = new FakeLveSocket();
+    const { output } = await connect(socket, {});
+    const playing = await output.playSpeech({
+      path: "C:\\temp\\tts.wav",
+      durationMs: 1000,
+      volume: 0.8,
+    });
+    expect(playing).toBe(true);
+    const play = socket.parsed().find((m) => m.msg === 13500);
+    expect(play?.data).toMatchObject({
+      channel: 0,
+      loop: false,
+      type: 0,
+      sound: "C:\\temp\\tts.wav",
+      volume: 0.8,
+    });
+    await output.stopSpeech();
+    expect(socket.parsed().some((m) => m.msg === 13501)).toBe(true);
+    await output.disconnect();
+  });
+
   it("未配置的语义动作被忽略", async () => {
     const socket = new FakeLveSocket();
     const { output } = await connect(socket, { actionMotions: { nod: "idle" } });
     output.send({ type: "action", id: "wave", timing: "start", intensity: 1, at: 1 });
     expect(socket.parsed().filter((m) => m.msg === 13200)).toHaveLength(0);
+    await output.disconnect();
+  });
+
+  it("useCurrentModel 时不发送 SetModel", async () => {
+    const socket = new FakeLveSocket();
+    const { output } = await connect(socket, { useCurrentModel: true });
+    expect(socket.parsed().filter((m) => m.msg === 13000)).toHaveLength(0);
+    await output.disconnect();
+  });
+
+  it("能力只包含已校准的动作与情绪", async () => {
+    const socket = new FakeLveSocket();
+    const { output, capabilities } = await connect(socket, {
+      actionMotions: { nod: "tap" },
+      expressionMap: { joy: 1 },
+    });
+    expect(capabilities.contractVersion).toBe(1);
+    expect(capabilities.actions).toEqual(["nod"]);
+    expect(capabilities.emotions).toEqual(["joy"]);
+    await output.disconnect();
+  });
+
+  it("profile 会应用动作、表情和表情文件顺序", async () => {
+    const socket = new FakeLveSocket();
+    const { output, capabilities } = await connect(socket, {
+      modelFile: "a.model.json",
+      activeProfileId: "a",
+      profiles: {
+        a: {
+          id: "a",
+          label: "A",
+          source: "local",
+          modelFile: "a.model.json",
+          actionMotions: { nod: "tap" },
+          expressionMap: { joy: "f02.exp.json" },
+          expressionFiles: ["f01.exp.json", "f02.exp.json"],
+          stateMotions: { talking: "tap" },
+          talkingMotions: ["tap", "idle"],
+          updatedAt: 1,
+        },
+      },
+    });
+    expect(capabilities.actions).toEqual(["nod"]);
+    expect(capabilities.emotions).toEqual(["joy"]);
+    await output.disconnect();
+  });
+
+  it("current profile 不发送 SetModel", async () => {
+    const socket = new FakeLveSocket();
+    const { output, capabilities } = await connect(socket, {
+      activeProfileId: "manual",
+      profiles: {
+        manual: {
+          id: "manual",
+          label: "工坊",
+          source: "current",
+          actionMotions: {},
+          expressionMap: {},
+          expressionFiles: [],
+          stateMotions: { talking: "tap" },
+          talkingMotions: ["tap", "idle"],
+          updatedAt: 1,
+        },
+      },
+    });
+    expect(capabilities.modelSwitch).toBe(false);
+    expect(socket.parsed().filter((message) => message.msg === 13000)).toHaveLength(0);
     await output.disconnect();
   });
 

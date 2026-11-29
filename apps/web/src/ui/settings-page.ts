@@ -9,13 +9,14 @@
 
 import { InputAdapter, LLMAdapter, OutputAdapter } from "@dounai/core";
 import { loadSettings, saveSettings } from "./settings.js";
-import { emitAppEvent, invokeApp, openModuleAdmin, discoverLve } from "./bridge.js";
+import { emitAppEvent, invokeApp, openModuleAdmin } from "./bridge.js";
 import { createHttpClient } from "./transport.js";
-import { LveOutput } from "../avatar/output/lve.js";
 import {
-  parseJsonObject as parseConfigObject,
-  parseStringArray as parseConfigArray,
-} from "./avatar-json.js";
+  AVATAR_DRIVERS,
+  getAvatarDriver,
+  type AvatarDriverSettingsContext,
+} from "../avatar/drivers.js";
+import { parseJsonObject as parseConfigObject } from "./avatar-json.js";
 
 function must<T extends HTMLElement>(id: string): T {
   const node = document.getElementById(id);
@@ -36,18 +37,11 @@ const el = {
   volumeValue: must<HTMLOutputElement>("volume-value"),
   testAudio: must<HTMLButtonElement>("test-audio"),
   avatarDriver: must<HTMLSelectElement>("avatar-driver"),
-  lveUrl: must<HTMLInputElement>("lve-url"),
-  lveModel: must<HTMLInputElement>("lve-model"),
-  lveStateMotions: must<HTMLTextAreaElement>("lve-state-motions"),
-  lveTalkingMotions: must<HTMLTextAreaElement>("lve-talking-motions"),
-  lveActionMotions: must<HTMLTextAreaElement>("lve-action-motions"),
-  lveExpressionMap: must<HTMLTextAreaElement>("lve-expression-map"),
-  lveDiscover: must<HTMLButtonElement>("lve-discover"),
-  lveTest: must<HTMLButtonElement>("lve-test"),
-  lveExpButtons: must<HTMLElement>("lve-exp-buttons"),
-  lveDebugMotion: must<HTMLInputElement>("lve-debug-motion"),
-  lveDebugMotionRun: must<HTMLButtonElement>("lve-debug-motion-run"),
-  lveDebugLog: must<HTMLElement>("lve-debug-log"),
+  avatarDriverSettings: must<HTMLElement>("avatar-driver-settings"),
+  avatarConfigJson: must<HTMLTextAreaElement>("avatar-config-json"),
+  avatarConfigSave: must<HTMLButtonElement>("avatar-config-save"),
+  avatarConfigReload: must<HTMLButtonElement>("avatar-config-reload"),
+  avatarDebugJson: must<HTMLElement>("avatar-debug-json"),
   avatarNote: must<HTMLElement>("avatar-note"),
   dnd: must<HTMLInputElement>("dnd"),
   alwaysTop: must<HTMLInputElement>("always-top"),
@@ -62,7 +56,8 @@ const output = new OutputAdapter(settings.endpoints.output, http);
 
 let currentDevice = settings.outputDevice ?? "";
 let currentVolume = clampVolume(settings.audioVolume ?? 1);
-let debugLve: LveOutput | null = null;
+/** 适配器设置面板的清理函数；重渲染前必须调用，避免重复监听/泄漏连接。 */
+let disposeDriverSettings: (() => void) | null = null;
 
 function clampVolume(value: number): number {
   return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 1;
@@ -136,211 +131,106 @@ async function applyAudio(): Promise<void> {
   setNote(currentDevice ? "音频设置已应用到悬浮窗。" : "已恢复系统默认输出。", "ok");
 }
 
-function loadAvatarSettings(): void {
-  el.avatarDriver.value = settings.avatarDriver === "lve" ? "lve" : "logo";
-  el.lveUrl.value = settings.lveUrl ?? "";
-  el.lveModel.value = settings.lveModelFile ?? "";
-  el.lveStateMotions.value = JSON.stringify(settings.lveStateMotions ?? {}, null, 2);
-  el.lveTalkingMotions.value = JSON.stringify(settings.lveTalkingMotions ?? [], null, 2);
-  el.lveActionMotions.value = JSON.stringify(settings.lveActionMotions ?? {}, null, 2);
-  el.lveExpressionMap.value = JSON.stringify(settings.lveExpressionMap ?? {}, null, 2);
-}
-
-function parseJsonObject<T>(text: string, label: string): T | null {
-  const result = parseConfigObject<T>(text);
-  if (!result.ok) {
-    el.avatarNote.textContent = `${label} JSON 无效：${result.error}`;
-    el.avatarNote.dataset.tone = "error";
-    return null;
+function renderDriverSelect(): void {
+  el.avatarDriver.replaceChildren();
+  for (const driver of AVATAR_DRIVERS) {
+    el.avatarDriver.appendChild(new Option(driver.label, driver.id));
   }
-  return result.value;
+  el.avatarDriver.value = settings.avatarDriver || "logo";
 }
 
-function parseJsonArray(text: string, label: string): string[] | null {
-  const result = parseConfigArray(text);
-  if (!result.ok) {
-    el.avatarNote.textContent = `${label} JSON 无效：${result.error}`;
-    el.avatarNote.dataset.tone = "error";
-    return null;
-  }
-  return result.value;
+function driverConfig(): unknown {
+  return settings.driverConfigs[settings.avatarDriver] ?? {};
 }
 
-async function saveAvatarSettings(showNote = true): Promise<void> {
-  const stateMotions = parseJsonObject<Record<string, string>>(
-    el.lveStateMotions.value,
-    "状态动作映射",
-  );
-  if (!stateMotions) return;
-  const talkingMotions = parseJsonArray(el.lveTalkingMotions.value, "talking 动作");
-  if (!talkingMotions) return;
-  const actionMotions = parseJsonObject<Record<string, string>>(
-    el.lveActionMotions.value,
-    "语义动作映射",
-  );
-  if (!actionMotions) return;
-  const expressionMap = parseJsonObject<Record<string, number>>(
-    el.lveExpressionMap.value,
-    "情绪表情映射",
-  );
-  if (!expressionMap) return;
-
-  settings.avatarDriver = el.avatarDriver.value === "lve" ? "lve" : "logo";
-  settings.lveUrl = el.lveUrl.value.trim();
-  settings.lveModelFile = el.lveModel.value.trim();
-  settings.lveStateMotions = stateMotions;
-  settings.lveTalkingMotions = talkingMotions;
-  settings.lveActionMotions = actionMotions;
-  settings.lveExpressionMap = expressionMap;
+async function saveDriverConfig(config: unknown): Promise<void> {
+  settings.driverConfigs[settings.avatarDriver] = config;
   saveSettings(settings);
-  await debugLve?.disconnect();
-  debugLve = null;
-  updateDebugLog();
+  el.avatarConfigJson.value = JSON.stringify(config, null, 2);
   await emitAppEvent("dounai://avatar-settings", settings);
-  if (showNote) {
-    el.avatarNote.textContent = "形象设置已保存，正在请求悬浮窗重连。";
-    el.avatarNote.dataset.tone = "ok";
-  }
 }
 
-el.avatarDriver.addEventListener("change", () => void saveAvatarSettings());
-el.lveUrl.addEventListener("change", () => void saveAvatarSettings());
-el.lveModel.addEventListener("change", () => void saveAvatarSettings());
-el.lveStateMotions.addEventListener("change", () => void saveAvatarSettings());
-el.lveTalkingMotions.addEventListener("change", () => void saveAvatarSettings());
-el.lveActionMotions.addEventListener("change", () => void saveAvatarSettings());
-el.lveExpressionMap.addEventListener("change", () => void saveAvatarSettings());
+function renderDriverSettings(): void {
+  const descriptor = getAvatarDriver(settings.avatarDriver);
+  disposeDriverSettings?.();
+  disposeDriverSettings = null;
+  el.avatarDriverSettings.replaceChildren();
+  el.avatarDriverSettings.hidden = !descriptor?.renderSettings;
+  el.avatarConfigJson.value = JSON.stringify(driverConfig(), null, 2);
+  if (!descriptor) {
+    el.avatarNote.textContent = `未知展示器：${settings.avatarDriver}`;
+    el.avatarNote.dataset.tone = "error";
+    return;
+  }
+  if (!descriptor.renderSettings) {
+    el.avatarNote.textContent = `${descriptor.label} 没有额外设置。`;
+    el.avatarNote.dataset.tone = "ok";
+    return;
+  }
+  el.avatarNote.textContent = `${descriptor.label} 的配置只属于当前适配器；保存后会请求悬浮窗重连。`;
+  el.avatarNote.dataset.tone = "";
+  const ctx: AvatarDriverSettingsContext = {
+    getDriverConfig: () => driverConfig(),
+    saveDriverConfig: async (config) => {
+      await saveDriverConfig(config);
+      el.avatarNote.textContent = `${descriptor.label} 设置已保存，正在请求悬浮窗重连。`;
+      el.avatarNote.dataset.tone = "ok";
+    },
+    setNote: (message, tone = "info") => {
+      el.avatarNote.textContent = message;
+      el.avatarNote.dataset.tone = tone === "info" ? "" : tone;
+    },
+  };
+  const cleanup = descriptor.renderSettings(el.avatarDriverSettings, ctx);
+  disposeDriverSettings = typeof cleanup === "function" ? cleanup : null;
+}
 
-el.lveDiscover.addEventListener("click", async () => {
-  el.lveDiscover.disabled = true;
+async function saveDriverSelection(): Promise<void> {
+  settings.avatarDriver = el.avatarDriver.value;
+  saveSettings(settings);
+  renderDriverSettings();
+  await emitAppEvent("dounai://avatar-settings", settings);
+}
+
+async function saveDriverJson(): Promise<void> {
+  const parsed = parseConfigObject<Record<string, unknown>>(el.avatarConfigJson.value);
+  if (!parsed.ok) {
+    el.avatarNote.textContent = `适配器配置 JSON 无效：${parsed.error}`;
+    el.avatarNote.dataset.tone = "error";
+    return;
+  }
+  await saveDriverConfig(parsed.value);
+  renderDriverSettings();
+  el.avatarNote.textContent = "适配器私有配置已保存。";
+  el.avatarNote.dataset.tone = "ok";
+}
+
+function renderAvatarDebug(): void {
   try {
-    const found = await discoverLve();
-    el.lveUrl.value = found.url;
-    if (!el.lveModel.value.trim() && found.defaultModel) {
-      el.lveModel.value = found.defaultModel;
+    const raw = localStorage.getItem("dounai.avatar.debug");
+    if (!raw) {
+      el.avatarDebugJson.textContent = "暂无数据";
+      return;
     }
-    el.avatarDriver.value = "lve";
-    await saveAvatarSettings(false);
-    el.avatarNote.textContent = `已找到 LVE：${found.installDir}（端口 ${found.port}）`;
-    el.avatarNote.dataset.tone = "ok";
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    el.avatarNote.textContent = `自动检测失败：${message}`;
-    el.avatarNote.dataset.tone = "error";
-  } finally {
-    el.lveDiscover.disabled = false;
-  }
-});
-
-el.lveTest.addEventListener("click", async () => {
-  const stateMotions = parseJsonObject<Record<string, string>>(
-    el.lveStateMotions.value,
-    "状态动作映射",
-  );
-  const talkingMotions = parseJsonArray(el.lveTalkingMotions.value, "talking 动作");
-  const actionMotions = parseJsonObject<Record<string, string>>(
-    el.lveActionMotions.value,
-    "语义动作映射",
-  );
-  const expressionMap = parseJsonObject<Record<string, number>>(
-    el.lveExpressionMap.value,
-    "情绪表情映射",
-  );
-  if (!stateMotions || !talkingMotions || !actionMotions || !expressionMap) return;
-
-  el.lveTest.disabled = true;
-  await debugLve?.disconnect();
-  debugLve = null;
-  const lve = new LveOutput();
-  try {
-    const capabilities = await lve.connect({
-      driverId: "lve",
-      options: {
-        url: el.lveUrl.value.trim(),
-        modelFile: el.lveModel.value.trim() || undefined,
-        modelIndex: 0,
-        stateMotions,
-        talkingMotions,
-        actionMotions,
-        expressionMap,
-        connectTimeoutMs: 3_000,
-      },
-    });
-    debugLve = lve;
-    el.avatarNote.textContent =
-      `LVE 连接成功：表情=${capabilities.expressions}，动作=${capabilities.motions}，` +
-      `口型=${capabilities.lipSync}`;
-    el.avatarNote.dataset.tone = "ok";
-    updateDebugLog();
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    el.avatarNote.textContent = `LVE 连接失败：${message}`;
-    el.avatarNote.dataset.tone = "error";
-    await lve.disconnect();
-  } finally {
-    el.lveTest.disabled = false;
-  }
-});
-
-function updateDebugLog(): void {
-  if (!debugLve) {
-    el.lveDebugLog.textContent = "未连接：先点「测试连接」";
-    return;
-  }
-  const sent = debugLve.lastSent();
-  const response = debugLve.lastResponse();
-  el.lveDebugLog.textContent = [
-    `sent: ${sent ? JSON.stringify(sent) : "—"}`,
-    `recv: ${response ? JSON.stringify(response) : "—"}`,
-  ].join("\n");
-}
-
-function renderDebugButtons(): void {
-  el.lveExpButtons.replaceChildren();
-  for (let expId = 0; expId < 8; expId += 1) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "btn btn--ghost";
-    button.textContent = `exp ${expId}`;
-    button.addEventListener("click", () => {
-      if (!debugLve) {
-        el.avatarNote.textContent = "先点「测试连接」再试表情。";
-        el.avatarNote.dataset.tone = "error";
-        return;
-      }
-      try {
-        debugLve.debugExpression(expId);
-        el.avatarNote.textContent = `已发送 expId=${expId}`;
-        el.avatarNote.dataset.tone = "ok";
-        updateDebugLog();
-      } catch (error) {
-        el.avatarNote.textContent = `表情发送失败：${error instanceof Error ? error.message : String(error)}`;
-        el.avatarNote.dataset.tone = "error";
-      }
-    });
-    el.lveExpButtons.appendChild(button);
+    el.avatarDebugJson.textContent = JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    el.avatarDebugJson.textContent = "调试数据损坏";
   }
 }
 
-el.lveDebugMotionRun.addEventListener("click", () => {
-  if (!debugLve) {
-    el.avatarNote.textContent = "先点「测试连接」再试动作。";
-    el.avatarNote.dataset.tone = "error";
-    return;
-  }
-  try {
-    const motion = el.lveDebugMotion.value.trim() || "tap";
-    debugLve.debugMotion(motion);
-    el.avatarNote.textContent = `已发送 motion=${motion}`;
-    el.avatarNote.dataset.tone = "ok";
-    updateDebugLog();
-  } catch (error) {
-    el.avatarNote.textContent = `动作发送失败：${error instanceof Error ? error.message : String(error)}`;
-    el.avatarNote.dataset.tone = "error";
-  }
-});
+function loadAvatarSettings(): void {
+  renderDriverSelect();
+  renderDriverSettings();
+  renderAvatarDebug();
+  window.setInterval(renderAvatarDebug, 2_000);
+}
 
-renderDebugButtons();
+el.avatarDriver.addEventListener("change", () => void saveDriverSelection());
+el.avatarConfigSave.addEventListener("click", () => void saveDriverJson());
+el.avatarConfigReload.addEventListener("click", () => {
+  el.avatarConfigJson.value = JSON.stringify(driverConfig(), null, 2);
+  renderDriverSettings();
+});
 
 el.audioDevice.addEventListener("change", () => {
   currentDevice = el.audioDevice.value;

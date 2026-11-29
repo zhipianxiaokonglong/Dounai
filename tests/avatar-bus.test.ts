@@ -82,6 +82,46 @@ describe("AvatarBus", () => {
     expect(fallback.sent.some((event) => event.type === "motion")).toBe(true);
   });
 
+  it("同一动作 6s 内不重复，每轮最多 2 个", async () => {
+    const primary = new FakeAvatarOutput();
+    const bus = new AvatarBus([primary]);
+    await bus.connect({ driverId: "fake" });
+
+    bus.send({ type: "state", state: "thinking", at: 1_000 });
+    expect(
+      bus.send({ type: "action", id: "wave", timing: "start", intensity: 1, at: 1_000 }),
+    ).toBe(true);
+    expect(
+      bus.send({ type: "action", id: "wave", timing: "start", intensity: 1, at: 2_000 }),
+    ).toBe(false);
+    expect(
+      bus.send({ type: "action", id: "nod", timing: "start", intensity: 1, at: 3_000 }),
+    ).toBe(true);
+    expect(
+      bus.send({ type: "action", id: "shy", timing: "start", intensity: 1, at: 4_000 }),
+    ).toBe(false);
+
+    expect(primary.sent.filter((event) => event.type === "action")).toHaveLength(2);
+  });
+
+  it("外部适配器只接收语义事件", async () => {
+    const external = new FakeAvatarOutput({ id: "external", external: true });
+    const bus = new AvatarBus([external]);
+    await bus.connect({ driverId: "external" });
+
+    bus.send({ type: "state", state: "talking", at: 1 });
+    bus.send({ type: "emotion", emotion: "joy", intensity: 1, at: 2 });
+    bus.send({ type: "action", id: "nod", timing: "start", intensity: 1, at: 3 });
+    bus.send({ type: "prosody", anchors: [], at: 4 });
+    bus.send({ type: "motion", name: "private-motion", at: 5 });
+
+    expect(external.sent.map((event) => event.type)).toEqual([
+      "state",
+      "emotion",
+      "action",
+    ]);
+  });
+
   it("连接前的事件会排队，连接成功后补发", async () => {
     const primary = new FakeAvatarOutput();
     const bus = new AvatarBus([primary]);

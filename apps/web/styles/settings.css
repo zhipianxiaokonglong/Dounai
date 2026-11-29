@@ -217,6 +217,69 @@ textarea {
   border-radius: 8px;
 }
 
+.avatar-driver-settings {
+  margin: 10px 0 14px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.lve-panel {
+  display: grid;
+  gap: 2px;
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.checkbox-row input {
+  width: auto;
+}
+
+.lve-calibration {
+  margin-top: 14px;
+}
+
+.lve-calibration h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+
+.lve-map-grid {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.lve-map-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.lve-map-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.lve-advanced {
+  margin-top: 14px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+}
+
+.lve-advanced summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+
 select {
   appearance: none;
   border: 1px solid var(--border);

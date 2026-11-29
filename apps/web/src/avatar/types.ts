@@ -11,14 +11,15 @@
  * 其余代码零改动。
  */
 
-export type AvatarState =
-  | "default"
-  | "wakeup"
-  | "talking"
-  | "emotion"
-  | "degraded"
-  /** 已发出请求、尚未收到任何内容（等待首包）。 */
-  | "thinking";
+import type { AvatarSemanticState } from "@dounai/core";
+
+/**
+ * 宿主内部状态 = 对外语义状态 + `emotion` 兼容态。
+ *
+ * `emotion` 只用于内置 DOM 渲染器和旧渲染器；外部适配器只收到
+ * `AvatarSemanticState`。
+ */
+export type AvatarState = AvatarSemanticState | "emotion";
 
 export interface AvatarTheme {
   /** 主色（形象与文字强调共用） */

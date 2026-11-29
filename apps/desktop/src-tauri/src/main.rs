@@ -19,6 +19,8 @@ use tauri::{
 
 mod admin;
 
+mod audio;
+
 mod lve;
 
 mod proxy;
@@ -95,6 +97,9 @@ fn main() {
             quit_app,
             admin::open_module_admin,
             lve::lve_discover,
+            lve::lve_model_manifest,
+            audio::spool_tts_audio,
+            audio::spool_test_audio,
             proxy::upstream_request,
             proxy::upstream_request_stream,
         ])

@@ -55,7 +55,7 @@ pub struct ProxyError {
 }
 
 /// 只允许回环地址：防止被滥用成任意 SSRF 跳板。
-fn is_loopback_url(url: &str) -> bool {
+pub(crate) fn is_loopback_url(url: &str) -> bool {
     let Ok(parsed) = url::Url::parse(url) else {
         return false;
     };

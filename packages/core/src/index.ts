@@ -2,6 +2,7 @@
 
 export * from "./contracts/index.js";
 export * from "./contracts/notice.js";
+export * from "./avatar/contract.js";
 export * from "./orchestrator/index.js";
 export * from "./upstream/adapters.js";
 export * from "./upstream/multipart.js";
