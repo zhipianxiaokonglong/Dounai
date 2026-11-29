@@ -89,12 +89,24 @@
 - [x] 产品层 driver registry：`AVATAR_DRIVERS`，main 不再写 LVE 专用 if
 - [x] 模型层旁路 `final.actions` 解析（可选字段，旧帧无影响）
 - [x] `AvatarBus` action 事件 + LVE `actionMotions` 映射（start 即时 / end 排队）
-- [x] 设置页「语义动作 → motion」JSON
-- [ ] VTS 接入设置页 + token 授权 + 实时验证
+- [x] 语义契约 v1：12 情绪 / 9 动作 / `AvatarAdapterV1` / `allowedActions`
+- [x] 设置迁移：顶层 `lve*` → `driverConfigs.lve`，保存不写回
+- [x] LVE 能力协商：未校准的动作/情绪不进入白名单
+- [x] LVE 私有校准面板 + `lve_model_manifest` + profile + `useCurrentModel`
+- [x] 动作冷却（同 id 6s、每轮最多 2 个）与宿主调试计数
+- [x] 设置页只挂载适配器面板，不再有全局 LVE 字段
+- [x] 语音播放路线：Dounai / LVE `PlaySound`，失败回退宿主
+- [x] TTS 落盘 `spool_tts_audio`，只允许回环 URL，10s/20MB 限制
+- [x] LVE audioPlayback 能力协商、口型 `lip_sync` 检测、试听按钮
+- [x] A0：Haru 副本 + `lip_sync` + PlaySound 实测嘴动
+- [ ] S2 人工校准：≥4 种动作实际可区分（需人机测试）
+- [ ] VTS 接入设置页 + token 授权 + 实时验证（阻塞）
 
 ### Phase 5：发布与文档
 
-- [x] `docs/avatar-live2d.md`
+- [x] `docs/avatar-live2d.md`（校准面板）
+- [x] `docs/avatar-adapter-contract.md`（对外语义契约）
+- [x] `docs/known-issues.md`
 - [x] `docs/avatar-protocol.md`
 - [x] `docs/avatar-vendor-matrix.md`
 - [ ] 安装包 / 启动器模型 pack 描述
