@@ -14,7 +14,7 @@
         "enable": true,
         "scope": ["$APPDATA/l2d-models/**"]
       },
-      "csp": "default-src 'self'; img-src 'self' data: blob: http://127.0.0.1:* http://asset.localhost:*; media-src 'self' blob: http://127.0.0.1:* http://asset.localhost:*; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:* ws://127.0.0.1:* http://asset.localhost:*; style-src 'self' 'unsafe-inline'; script-src 'self'"
+      "csp": "default-src 'self'; img-src 'self' data: blob: http://127.0.0.1:* http://asset.localhost:* asset://localhost:*; media-src 'self' blob: http://127.0.0.1:* http://asset.localhost:* asset://localhost:*; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:* ws://127.0.0.1:* http://asset.localhost:* asset://localhost:*; style-src 'self' 'unsafe-inline'; script-src 'self'"
     }
   },
   "bundle": {

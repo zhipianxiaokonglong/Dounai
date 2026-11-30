@@ -89,6 +89,16 @@ pub fn l2d_model_import<R: Runtime>(app: AppHandle<R>, path: String) -> Result<I
     let root = models_root(&app)?;
     fs::create_dir_all(&root).map_err(|e| format!("创建模型目录失败：{e}"))?;
 
+    let is_zip = source
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.eq_ignore_ascii_case("zip"))
+        .unwrap_or(false);
+    // 先确认来源类型，再动目标目录：否则选错文件时会把同名旧模型一起删掉
+    if !is_zip && !source.is_dir() {
+        return Err("只支持 .zip 模型包或模型文件夹".into());
+    }
+
     let name = safe_dir_name(&source);
     let target = root.join(&name);
     if target.exists() {
@@ -97,28 +107,28 @@ pub fn l2d_model_import<R: Runtime>(app: AppHandle<R>, path: String) -> Result<I
     }
     fs::create_dir_all(&target).map_err(|e| format!("创建模型目录失败：{e}"))?;
 
-    let is_zip = source
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .map(|ext| ext.eq_ignore_ascii_case("zip"))
-        .unwrap_or(false);
-
     if is_zip {
-        extract_zip(&source, &target)?;
-    } else if source.is_dir() {
-        copy_dir(&source, &target)?;
+        if let Err(err) = extract_zip(&source, &target) {
+            // 解压中途失败（坏包 / 超限）：删掉半成品目录再报错
+            let _ = fs::remove_dir_all(&target);
+            return Err(err);
+        }
     } else {
-        return Err("只支持 .zip 模型包或模型文件夹".into());
+        let mut copied: u64 = 0;
+        if let Err(err) = copy_dir(&source, &target, &mut copied) {
+            // 导入中途失败不留半成品目录：否则设置面板里会出现加载不了的模型
+            let _ = fs::remove_dir_all(&target);
+            return Err(err);
+        }
     }
 
-    let model_json = find_model_json(&target, &name)?;
-    // 拒绝 Cubism 2：.moc 只在旧格式出现，渲染库同样不支持
-    if has_cubism2_only(&target) {
-        let _ = fs::remove_dir_all(&target);
-        return Err(
-            "检测到 Cubism 2 旧格式（.moc / .model.json）；只支持 Cubism 3 及以上（.moc3）".into(),
-        );
-    }
+    let model_json = match find_model_json(&target, &name) {
+        Ok(model_json) => model_json,
+        Err(err) => {
+            let _ = fs::remove_dir_all(&target);
+            return Err(err);
+        }
+    };
     Ok(ImportedL2dModel {
         name,
         dir: target.display().to_string(),
@@ -152,7 +162,10 @@ fn safe_dir_name(source: &Path) -> String {
 }
 
 /// 递归复制目录；跳过符号链接，防止把模型目录外的文件链进来。
-fn copy_dir(source: &Path, target: &Path) -> Result<(), String> {
+///
+/// `copied` 累计已复制字节数：目录导入同样受 [`MAX_IMPORT_BYTES`] 约束，
+/// 否则误选一个包含整套素材的目录会把磁盘写满。
+fn copy_dir(source: &Path, target: &Path, copied: &mut u64) -> Result<(), String> {
     let entries = fs::read_dir(source).map_err(|e| format!("读取目录失败：{e}"))?;
     for entry in entries.flatten() {
         let path = entry.path();
@@ -166,8 +179,15 @@ fn copy_dir(source: &Path, target: &Path) -> Result<(), String> {
         let dest = target.join(entry.file_name());
         if metadata.is_dir() {
             fs::create_dir_all(&dest).map_err(|e| format!("创建目录失败：{e}"))?;
-            copy_dir(&path, &dest)?;
+            copy_dir(&path, &dest, copied)?;
         } else {
+            *copied += metadata.len();
+            if *copied > MAX_IMPORT_BYTES {
+                return Err(format!(
+                    "模型目录超过 {} MB 上限",
+                    MAX_IMPORT_BYTES / 1024 / 1024
+                ));
+            }
             fs::copy(&path, &dest).map_err(|e| format!("复制 {} 失败：{e}", path.display()))?;
         }
     }
@@ -233,9 +253,16 @@ fn find_model_json(root: &Path, name: &str) -> Result<String, String> {
     let mut candidates: Vec<(usize, String)> = Vec::new();
     collect_model_json(root, root, 0, &mut candidates)?;
     if candidates.is_empty() {
+        // Cubism 2 包同样带 model 清单，只是后缀是 .model.json / 模型是 .moc；
+        // 给出针对性提示，比笼统说「没找到 model3.json」更好排查。
+        let hint = if has_cubism2_assets(root) {
+            "（检测到 .moc / .model.json：Cubism 2 旧格式不受支持）"
+        } else {
+            ""
+        };
         let _ = fs::remove_dir_all(root);
         return Err(format!(
-            "在 {name} 里没有找到 .model3.json。请确认这是 Cubism 3 及以上的模型包"
+            "在 {name} 里没有找到 .model3.json。请确认这是 Cubism 3 及以上的模型包{hint}"
         ));
     }
     candidates.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
@@ -273,17 +300,26 @@ fn collect_model_json(
     Ok(())
 }
 
-/// 目录里是否只有 Cubism 2 模型（有 .model.json 而没有任何 .model3.json）。
-fn has_cubism2_only(root: &Path) -> bool {
-    let mut has_old = false;
-    fn walk(dir: &Path, has_old: &mut bool) {
+/// 目录里是否存在 Cubism 2 的特征文件（`.moc` 模型或 `.model.json` 清单）。
+///
+/// 只用于错误提示：真正的判定是「找不到 .model3.json」，所以这里不能反过来
+/// 把同时带 `.model.json` 的 Cubism 3/4 包误杀。
+fn has_cubism2_assets(root: &Path) -> bool {
+    let mut found = false;
+    fn walk(dir: &Path, found: &mut bool) {
+        if *found {
+            return;
+        }
         let Ok(entries) = fs::read_dir(dir) else {
             return;
         };
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
-                walk(&path, has_old);
+                walk(&path, found);
+                if *found {
+                    return;
+                }
                 continue;
             }
             let name = path
@@ -291,11 +327,12 @@ fn has_cubism2_only(root: &Path) -> bool {
                 .and_then(|name| name.to_str())
                 .map(|name| name.to_ascii_lowercase())
                 .unwrap_or_default();
-            if name.ends_with(".model.json") {
-                *has_old = true;
+            if name.ends_with(".moc") || name.ends_with(".model.json") {
+                *found = true;
+                return;
             }
         }
     }
-    walk(root, &mut has_old);
-    has_old
+    walk(root, &mut found);
+    found
 }

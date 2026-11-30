@@ -31,6 +31,7 @@ import {
 } from "../../bridge.js";
 
 const L2D_CAPS_CHANNEL = "dounai://l2d-caps";
+const L2D_CAPS_REQUEST_CHANNEL = "dounai://l2d-caps-request";
 
 function el<T extends HTMLElement>(host: ParentNode, selector: string): T {
   const node = host.querySelector(selector);
@@ -355,12 +356,15 @@ export function mountWebl2dSettings(
     }
     const caps = await new Promise<{ modelId: string; actions: string[]; emotions: string[] } | null>(
       (resolve) => {
+        let pokeTimer: number | null = null;
         const timer = window.setTimeout(() => {
           cleanup();
           resolve(null);
         }, 12_000);
         const cleanup = (): void => {
           window.clearTimeout(timer);
+          if (pokeTimer !== null) window.clearInterval(pokeTimer);
+          pokeTimer = null;
           unlistenCaps?.();
           unlistenCaps = null;
         };
@@ -370,7 +374,14 @@ export function mountWebl2dSettings(
             resolve(payload as { modelId: string; actions: string[]; emotions: string[] });
           }
         });
-        void invokeApp("l2d_window_open").catch(() => undefined);
+        // 窗口若早已打开且模型已加载，不会再主动回报；按固定间隔主动要，
+        // 避免设置面板每次测试都白等 12 秒。
+        const poke = (): void => {
+          void emitAppEvent(L2D_CAPS_REQUEST_CHANNEL).catch(() => undefined);
+        };
+        const open = invokeApp("l2d_window_open");
+        void open.then(poke).catch(() => undefined);
+        pokeTimer = window.setInterval(poke, 1_000);
       },
     );
     button.disabled = false;

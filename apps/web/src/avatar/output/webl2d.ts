@@ -25,6 +25,7 @@ import type { Webl2dCapabilitiesPayload } from "./webl2d-config.js";
 
 export const L2D_EVENT_CHANNEL = "dounai://l2d-event";
 export const L2D_CAPS_CHANNEL = "dounai://l2d-caps";
+export const L2D_CAPS_REQUEST_CHANNEL = "dounai://l2d-caps-request";
 export const L2D_RELOAD_CHANNEL = "dounai://l2d-reload";
 
 export interface Webl2dOutputOptions {
@@ -84,7 +85,21 @@ export class Webl2dOutput implements AvatarOutput {
 
     // l2d 窗口页面自己从 localStorage 读配置并加载模型；这里只负责拉起 + 等回报。
     await invoke("l2d_window_open");
-    const caps = await this.waitForCaps(timeoutMs);
+    // 窗口可能早已存在且模型已加载完：主动要一次能力回报，否则只能干等到超时。
+    // 监听注册本身是异步的，首帧事件可能被丢掉，因此按固定间隔重发，直到拿到回报。
+    const capsPromise = this.waitForCaps(timeoutMs);
+    let pokeTimer: ReturnType<typeof setTimeout> | null = null;
+    const poke = (): void => {
+      void this.emit()(L2D_CAPS_REQUEST_CHANNEL);
+      pokeTimer = setTimeout(poke, 800);
+    };
+    poke();
+    let caps: Webl2dCapabilitiesPayload;
+    try {
+      caps = await capsPromise;
+    } finally {
+      if (pokeTimer !== null) clearTimeout(pokeTimer);
+    }
     this.connected = true;
     return this.toCapabilities(caps);
   }

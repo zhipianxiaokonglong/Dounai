@@ -23,6 +23,7 @@ import {
   translateEvent,
   type Webl2dCommand,
   type Webl2dManifest,
+  type Webl2dCapabilitiesPayload,
   type Webl2dModelEntry,
 } from "../avatar/output/webl2d-config.js";
 import type { AvatarEvent } from "../avatar/output/types.js";
@@ -32,9 +33,19 @@ import { loadSettings, saveSettings } from "../ui/settings.js";
 
 const L2D_EVENT_CHANNEL = "dounai://l2d-event";
 const L2D_CAPS_CHANNEL = "dounai://l2d-caps";
+const L2D_CAPS_REQUEST_CHANNEL = "dounai://l2d-caps-request";
 const L2D_RELOAD_CHANNEL = "dounai://l2d-reload";
 
 const MOTION_PRIORITY = { idle: 1, normal: 2, force: 3 } as const;
+
+/**
+ * 口型增益。
+ *
+ * speech 电平是 0..1 的 RMS 包络，实测直接写参数几乎看不出嘴动；
+ * `ParamMouthOpenY` 的标准范围是 0..1（Cubism 会把越界值钳到参数上下限），
+ * 因此放大后必须自己钳回 1，否则任何大于 0.03 的电平都会把嘴写死成全开。
+ */
+const MOUTH_GAIN = 2.5;
 
 interface TauriCore {
   convertFileSrc?: (path: string, protocol?: string) => string;
@@ -116,7 +127,10 @@ PIXI.Ticker.shared.add(
     if (!core) return;
     mouthLevel += (mouthTarget - mouthLevel) * 0.35;
     try {
-      core.setParameterValueById("ParamMouthOpenY", mouthLevel * 30);
+      core.setParameterValueById(
+        "ParamMouthOpenY",
+        Math.min(1, Math.max(0, mouthLevel * MOUTH_GAIN)),
+      );
     } catch {
       // 模型没有该参数时静默跳过（与 LVE 的 lipSync=none 行为一致）
     }
@@ -135,7 +149,8 @@ const current: {
   manifest: Webl2dManifest | null;
   model: Live2DModel | null;
   source: string;
-} = { entry: null, manifest: null, model: null, source: "" };
+  caps: Webl2dCapabilitiesPayload | null;
+} = { entry: null, manifest: null, model: null, source: "", caps: null };
 
 let loadSeq = 0;
 
@@ -185,18 +200,23 @@ async function loadActiveModel(): Promise<void> {
 }
 
 function destroyCurrent(): void {
+  // 先停 talking 定时器：否则旧模型的动作列表会继续在新模型上循环播放。
+  stopTalking();
   if (current.model) {
     app.stage.removeChild(current.model);
     current.model.destroy();
   }
   current.model = null;
   current.manifest = null;
+  current.caps = null;
   mouthTarget = 0;
   mouthLevel = 0;
 }
 
 function emitCaps(entry: Webl2dModelEntry, manifest: Webl2dManifest): void {
-  void emitAppEvent(L2D_CAPS_CHANNEL, deriveCapabilities(entry, manifest));
+  const caps = deriveCapabilities(entry, manifest);
+  current.caps = caps;
+  void emitAppEvent(L2D_CAPS_CHANNEL, caps);
 }
 
 /** scale 相对窗口高度；offset -1..1 相对窗口半宽/半高。 */
@@ -324,6 +344,12 @@ listenAppEvent(L2D_EVENT_CHANNEL, (payload) => {
 });
 
 listenAppEvent(L2D_RELOAD_CHANNEL, () => void loadActiveModel());
+
+// 主窗口重新连接（或窗口已存在时再次启用驱动）不会重新加载模型，
+// 这里直接把上次的能力回报重发一次，避免 connect 等到超时。
+listenAppEvent(L2D_CAPS_REQUEST_CHANNEL, () => {
+  if (current.caps) void emitAppEvent(L2D_CAPS_CHANNEL, current.caps);
+});
 
 // 设置窗口保存形象配置后会广播；配置属于本驱动时重载模型。
 listenAppEvent("dounai://avatar-settings", () => {

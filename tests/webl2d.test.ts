@@ -20,6 +20,7 @@ import {
 } from "../apps/web/src/avatar/output/webl2d-config.js";
 import {
   L2D_CAPS_CHANNEL,
+  L2D_CAPS_REQUEST_CHANNEL,
   L2D_EVENT_CHANNEL,
   Webl2dOutput,
 } from "../apps/web/src/avatar/output/webl2d.js";
@@ -252,6 +253,16 @@ describe("Webl2dOutput 驱动", () => {
     const harness = createHarness({ connectTimeoutMs: 10 });
     await expect(harness.output.connect({ driverId: "webl2d", config: {} })).rejects.toThrow(/超时/);
   }, 2_000);
+
+  it("connect 主动请求能力回报（窗口已存在时也能拿到 caps）", async () => {
+    const harness = createHarness();
+    const capsPromise = harness.output.connect({ driverId: "webl2d", config: {} });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(harness.emit).toHaveBeenCalledWith(L2D_CAPS_REQUEST_CHANNEL);
+    harness.fireCaps({ contractVersion: 1, modelId: "m", actions: [], emotions: [], maxRateHz: 30 });
+    await capsPromise;
+  });
 
   it("未连接时 send 抛错（触发 AvatarBus 回退）", () => {
     const harness = createHarness();
