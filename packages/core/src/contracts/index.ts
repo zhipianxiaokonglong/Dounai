@@ -389,6 +389,58 @@ export interface AvatarAction {
   intensity?: number;
 }
 
+/**
+ * Tool-calling wire types shared by the model adapter and the computer module.
+ *
+ * Definitions use the OpenAI function shape because that is what OmniNexus
+ * forwards; provider-specific translation stays inside the model layer.
+ */
+export interface LLMToolFunction {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+export interface LLMToolDefinition {
+  type: "function";
+  function: LLMToolFunction;
+}
+
+export interface LLMToolCall {
+  id: string;
+  name: string;
+  arguments: string;
+}
+
+/** One replay item for the client-owned tool loop. */
+export type LLMToolExchangeEntry =
+  | { role: "assistant"; content?: string; tool_calls: LLMToolCall[] }
+  | { role: "tool"; tool_call_id: string; name?: string; content: string };
+
+/** Parse OpenAI-style tool calls from a frame or final event. */
+export function parseToolCalls(raw: unknown): LLMToolCall[] {
+  if (!Array.isArray(raw)) return [];
+  const calls: LLMToolCall[] = [];
+  const seen = new Set<string>();
+  for (const item of raw.slice(0, 8)) {
+    if (!isRecord(item)) continue;
+    const fn = isRecord(item.function) ? item.function : {};
+    const name = str(fn.name).trim();
+    const id = str(item.id).trim();
+    if (!name || !id || seen.has(id)) continue;
+    seen.add(id);
+    const rawArgs = fn.arguments;
+    const args =
+      typeof rawArgs === "string"
+        ? rawArgs
+        : isRecord(rawArgs)
+          ? JSON.stringify(rawArgs)
+          : "";
+    calls.push({ id, name, arguments: args });
+  }
+  return calls;
+}
+
 export interface LLMEvent {
   event_id: string;
   session_id: string;
@@ -397,6 +449,11 @@ export interface LLMEvent {
   tags: OutputTags;
   /** Optional additive field; only present on final when the side channel ran. */
   actions?: AvatarAction[];
+  /**
+   * Optional additive field. Present on a final event when the model asked for
+   * tools instead of (or in addition to) text. Older model layers omit it.
+   */
+  tool_calls?: LLMToolCall[];
 }
 
 export interface MetaFrame {
@@ -430,6 +487,7 @@ export function parseLLMEvent(raw: unknown, stream: boolean): LLMEvent {
   if (!eventId) throw new ContractError("omninexus", "event_id", "缺失");
 
   const tagsRaw = isRecord(raw.tags) ? raw.tags : {};
+  const toolCalls = parseToolCalls(raw.tool_calls);
   const rawActions = Array.isArray(raw.actions) ? raw.actions : [];
   const seenActions = new Set<string>();
   const actions: AvatarAction[] = [];
@@ -492,6 +550,7 @@ export function parseLLMEvent(raw: unknown, stream: boolean): LLMEvent {
       })(),
     },
     ...(actions.length ? { actions } : {}),
+    ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
   };
 }
 

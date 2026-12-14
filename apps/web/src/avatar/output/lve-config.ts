@@ -58,6 +58,8 @@ export const DEFAULT_STATE_MOTIONS: Record<string, string> = {
   talking: "tap",
   emotion: "tap",
   degraded: "idle",
+  working: "idle",
+  awaiting: "tap",
 };
 
 function basename(value: string): string {

@@ -13,6 +13,9 @@ import {
   type LLMPart,
   type InputEvent,
   type LLMEvent,
+  type LLMToolCall,
+  type LLMToolDefinition,
+  type LLMToolExchangeEntry,
   type MetaFrame,
   type ModelEntry,
   type OutputEvent,
@@ -31,6 +34,7 @@ import {
   parseModels,
   parseOutputEvent,
   parseRoute,
+  parseToolCalls,
   parseUpstreamError,
   parseWarning,
 } from "../contracts/index.js";
@@ -292,6 +296,8 @@ export interface TurnCallbacks {
   onDelta?(event: LLMEvent): void;
   onCitations?(citations: CitationFrame): void;
   onWarning?(warning: WarningFrame): void;
+  /** Streamed tool-call increments; the authoritative list is on final. */
+  onToolCall?(calls: LLMToolCall[]): void;
   onFinal?(event: LLMEvent): void;
 }
 
@@ -328,6 +334,10 @@ export interface TurnRequest {
    * 会话设置（Web 页「联网搜索」开关）并原样透传，实现跟随。
    */
   webSearch?: boolean;
+  /** 电脑操作等助手域本轮的语义工具定义（OpenAI function 形状）。 */
+  tools?: LLMToolDefinition[];
+  /** 客户端工具循环的续传交换：上一轮 assistant tool_calls + 工具结果。 */
+  toolExchange?: LLMToolExchangeEntry[];
 }
 
 /** 提示词配置（模型层 `/v1/prompts/profiles` 的返回项）。 */
@@ -447,6 +457,8 @@ export class LLMAdapter {
       // 表现为助手"失忆"，且完全没有报错。
       ...(turn.sessionId ? { session_id: turn.sessionId } : {}),
       parts: turn.parts,
+      ...(turn.tools?.length ? { tools: turn.tools } : {}),
+      ...(turn.toolExchange?.length ? { tool_exchange: turn.toolExchange } : {}),
       metadata: {
         ...(turn.model ? { model: turn.model } : {}),
         // 每轮覆盖提示词配置；不传则沿用模型层默认
@@ -528,6 +540,11 @@ function createCollector(callbacks: TurnCallbacks) {
         case "delta":
           callbacks.onDelta?.(parseLLMEvent(payload, true));
           break;
+        case "tool_call": {
+          const calls = isRecord(payload) ? parseToolCalls(payload.tool_calls) : [];
+          if (calls.length > 0) callbacks.onToolCall?.(calls);
+          break;
+        }
         case "citations":
           callbacks.onCitations?.(parseCitations(payload));
           break;

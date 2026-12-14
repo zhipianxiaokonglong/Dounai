@@ -49,7 +49,10 @@ export type AvatarSemanticState =
   | "wakeup"
   | "thinking"
   | "talking"
-  | "degraded";
+  | "degraded"
+  /** 电脑操作进行中 / 等待用户审批（P0 只扩展类型，渲染映射后续接入）。 */
+  | "working"
+  | "awaiting";
 
 /** 对外只允许这三类事件。不含正文、路径、motion、expId、端口。 */
 export type AvatarSemanticEvent =

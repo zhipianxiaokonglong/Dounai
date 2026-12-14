@@ -20,7 +20,9 @@ export type NoticeCode =
   | "image_too_large"
   | "asr_empty"
   | "asr_unavailable"
-  | "prompt_stale";
+  | "prompt_stale"
+  | "computer_unavailable"
+  | "computer_failed";
 
 export interface Notice {
   code: NoticeCode;

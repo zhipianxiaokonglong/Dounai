@@ -192,6 +192,13 @@ export function formatNotice(notice: Notice): string {
       );
     case "prompt_stale":
       return `提示词配置「${notice.params?.profile ?? ""}」已不存在，本轮改用默认人格。`;
+    case "computer_unavailable":
+      return (
+        "电脑操作模块（DexKit）还没启用，所以我现在不能替你点鼠标。\n" +
+        "聊天和看图仍然正常。需要动手时，请在设置里启用电脑操作能力。"
+      );
+    case "computer_failed":
+      return "这次电脑操作没走完，我已经停手了。可以再说一次或换个说法重试。";
     case "unknown_error":
       return "出了点问题，稍后重试。";
     default:

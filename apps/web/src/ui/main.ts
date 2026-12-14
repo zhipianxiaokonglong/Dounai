@@ -450,6 +450,10 @@ function toAvatarState(state: TurnSnapshot["state"]): AvatarState {
       return "degraded";
     case "thinking":
       return "thinking";
+    case "working":
+      return "working";
+    case "awaiting":
+      return "awaiting";
     default:
       return "default";
   }

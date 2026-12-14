@@ -24,6 +24,7 @@ import type { Notice } from "../contracts/notice.js";
 import type { CatalogPort } from "../ports/catalog.js";
 import type { SessionStore } from "../ports/session.js";
 import { createSessionId } from "../session.js";
+import type { AgentLoop } from "../computer/agent-loop.js";
 import { moduleUnavailable, toNotice } from "./notices.js";
 import {
   type InputAdapter,
@@ -47,7 +48,13 @@ export type UiState =
    *
    * 即使将来实现真流式，首 token 本身仍有延迟，这个状态长期有效。
    */
-  | "thinking";
+  | "thinking"
+  /**
+   * 电脑操作进行中（规划/执行），以及等待用户审批。
+   * 现有状态不动，只扩展枚举；UI 展示约定见 docs/architecture.md。
+   */
+  | "working"
+  | "awaiting";
 
 export interface ModuleHealth {
   input: boolean;
@@ -76,6 +83,8 @@ export interface TurnSnapshot {
   prosody: SpeechAnchor[];
   /** 上游可选语义动作；只在 final 出现，旧模型层为空数组 */
   actions: AvatarAction[];
+  /** 电脑操作的过程旁白（当前步骤短句）；聊天回合为 null。 */
+  narration?: string | null;
 }
 
 /**
@@ -264,6 +273,7 @@ const IDLE_SNAPSHOT: TurnSnapshot = {
   intensity: null,
   prosody: [],
   actions: [],
+  narration: null,
 };
 
 export class Orchestrator {
@@ -279,7 +289,11 @@ export class Orchestrator {
       output: OutputAdapter;
     },
     private readonly events: OrchestratorEvents,
-    private readonly deps: { sessions?: SessionStore; catalog?: CatalogPort } = {},
+    private readonly deps: {
+      sessions?: SessionStore;
+      catalog?: CatalogPort;
+      computer?: AgentLoop;
+    } = {},
   ) {
     this.sessionId = deps.sessions?.current() ?? createSessionId();
     deps.sessions?.set(this.sessionId);
@@ -551,6 +565,101 @@ export class Orchestrator {
         ...(finalEvent.tags.prosody?.length
           ? { prosody: finalEvent.tags.prosody as SpeechAnchor[] }
           : {}),
+      });
+      this.applyOutput(output);
+    } catch (error) {
+      this.patch({
+        audioRef: null,
+        degraded: true,
+        notice: toNotice(error),
+        health: { ...this.snapshot.health, output: false },
+      });
+    }
+
+    return this.getSnapshot();
+  }
+
+  /**
+   * 电脑操作回合：把「帮我点一下 X」类目标交给 AgentLoop。
+   *
+   * P0 由注入的 AgentLoop（假模型 + 假工具端口或 DexKit mock）跑通；
+   * 本方法只负责状态机（working/awaiting）、过程旁白与最终语音播报。
+   * 未注入 AgentLoop 时明确降级，不假装能操作电脑。
+   */
+  async submitComputerTask(
+    goal: string,
+    options: { sessionId?: string } = {},
+  ): Promise<TurnSnapshot> {
+    const agent = this.deps.computer;
+    const trimmed = goal.trim();
+    if (!trimmed) return this.getSnapshot();
+    if (!agent) {
+      this.patch({
+        state: "degraded",
+        notice: { code: "computer_unavailable", module: "core", retryable: false },
+        degraded: true,
+      });
+      return this.getSnapshot();
+    }
+
+    this.patch({
+      state: "working",
+      text: "",
+      emotion: null,
+      audioRef: null,
+      notice: null,
+      degraded: false,
+      intensity: null,
+      prosody: [],
+      actions: [],
+      narration: null,
+    });
+
+    let finalText = "";
+    try {
+      const result = await agent.run(trimmed, {
+        onNarration: (text) => this.patch({ narration: text }),
+        onTask: (task) => {
+          if (task.status === "awaiting_approval") {
+            this.patch({ state: "awaiting", narration: "这一步需要你点允许" });
+            return;
+          }
+          if (task.status === "observing" || task.status === "acting") {
+            this.patch({ state: "working" });
+          }
+        },
+      });
+      finalText = result.text;
+    } catch {
+      this.patch({
+        state: "degraded",
+        notice: { code: "computer_failed", module: "core", retryable: true },
+        degraded: true,
+      });
+      return this.getSnapshot();
+    }
+
+    const eventId = createSessionId();
+    this.patch({
+      state: "talking",
+      text: finalText,
+      emotion: "neutral",
+      contentType: "text",
+      intent: "reply",
+      intensity: null,
+      prosody: [],
+      actions: [],
+      narration: null,
+    });
+
+    try {
+      const output = await this.adapters.output.synthesize({
+        eventId,
+        sessionId: options.sessionId ?? this.sessionId,
+        content: finalText,
+        emotion: "neutral",
+        type: "text",
+        intent: "reply",
       });
       this.applyOutput(output);
     } catch (error) {
