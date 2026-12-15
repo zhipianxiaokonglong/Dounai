@@ -879,6 +879,7 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-single-instance",
  "url",
+ "windows",
  "winreg 0.55.0",
  "zip",
 ]

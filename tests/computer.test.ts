@@ -9,6 +9,8 @@ import { describe, expect, it, vi } from "vitest";
 import {
   AgentLoop,
   DexKitComputerPort,
+  RISK_CATEGORY_LABELS,
+  RISK_LEVEL_LABELS,
   SEMANTIC_TOOLS,
   createLLMAgentModelPort,
   type AgentModelPort,
@@ -129,6 +131,25 @@ describe("语义工具集", () => {
     expect(SEMANTIC_TOOLS.filter((tool) => tool.requiresApproval).map((tool) => tool.name)).toEqual([
       "app.launch",
     ]);
+  });
+
+  it("9 个语义工具都有基准分级/分类（与 Rust 监督者映射一致）", () => {
+    const mapping = SEMANTIC_TOOLS.map((tool) => [tool.name, tool.riskLevel, tool.riskCategory]);
+    expect(mapping).toEqual([
+      ["screen.look", "L0", "privacy_screen"],
+      ["screen.focus", "L1", "privacy_screen"],
+      ["pointer.click", "L1", "privacy_screen"],
+      ["pointer.drag", "L1", "file_data"],
+      ["pointer.scroll", "L1", "privacy_screen"],
+      ["keyboard.type", "L1", "privacy_screen"],
+      ["keyboard.hotkey", "L1", "privacy_screen"],
+      ["app.launch", "L1", "install_change"],
+      ["task.stop", "L0", "privacy_screen"],
+    ]);
+    for (const tool of SEMANTIC_TOOLS) {
+      expect(RISK_LEVEL_LABELS[tool.riskLevel]).toBeTruthy();
+      expect(RISK_CATEGORY_LABELS[tool.riskCategory]).toBeTruthy();
+    }
   });
 });
 

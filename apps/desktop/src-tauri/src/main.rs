@@ -19,6 +19,8 @@ use tauri::{
 
 mod admin;
 
+mod computer;
+
 mod audio;
 
 mod l2d;
@@ -83,7 +85,12 @@ fn main() {
             let window = build_window(app.handle())?;
             attach_window_events(&window);
             build_tray(app.handle())?;
-            register_shortcuts(app.handle())?;
+            let data_dir = app
+                .handle()
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| std::env::temp_dir().join("com.dounai.desktop"));
+            computer::init(app.handle(), data_dir);
             // 启动即显示：本产品是常驻桌面的悬浮窗，用户双击图标后应当直接看到它。
             // 窗口以 visible(false) 建出，是为了等位置算好再显示，避免在默认位置闪一下。
             place_bottom_right(&window);
@@ -105,6 +112,22 @@ fn main() {
             set_always_on_top,
             hide_window,
             quit_app,
+            computer::computer_status,
+            computer::computer_request_approval,
+            computer::computer_resolve_approval,
+            computer::computer_start_task,
+            computer::computer_stop_task,
+            computer::computer_abort,
+            computer::computer_heartbeat,
+            computer::computer_step_done,
+            computer::computer_set_mode,
+            computer::computer_set_readonly,
+            computer::computer_set_dexkit_url,
+            computer::computer_set_cursor_threshold,
+            computer::computer_audit_export,
+            computer::hotkey_list,
+            computer::hotkey_set,
+            computer::hotkey_reset,
             admin::open_module_admin,
             lve::lve_discover,
             lve::lve_model_manifest,
@@ -188,7 +211,7 @@ const WEBVIEW_DATA_SUBDIR: &str = "webview2";
 const STARTUP_LOG: &str = "dounai-startup.log";
 
 /// 追加一行到启动日志（尽力而为，失败不致命）。
-fn log_startup(msg: &str) {
+pub(crate) fn log_startup(msg: &str) {
     eprintln!("[dounai] {msg}");
     let path = std::env::current_exe()
         .ok()
@@ -512,7 +535,7 @@ fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
             "l2d" => {
                 let _ = open_l2d_window(app);
             }
-            "quit" => app.exit(0),
+            "quit" => quit_application(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| match event {
@@ -656,6 +679,69 @@ fn register_shortcuts<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Register one global shortcut for a hotkey action. Used at startup and on
+/// rebinding; returns a readable error so the UI can mark the row red.
+pub(crate) fn register_hotkey_action<R: Runtime>(
+    app: &AppHandle<R>,
+    action: computer::hotkeys::HotkeyAction,
+    accel: &str,
+) -> Result<(), String> {
+    use computer::hotkeys::HotkeyAction;
+    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+
+    let shortcut: Shortcut = accel
+        .parse()
+        .map_err(|e| format!("无法解析热键 {accel}：{e}"))?;
+    let handle = app.clone();
+    app.global_shortcut()
+        .on_shortcut(shortcut, move |_app, _shortcut, event| {
+            if event.state() == ShortcutState::Pressed {
+                match action {
+                    HotkeyAction::ToggleWindow => toggle_window(&handle),
+                    HotkeyAction::ToggleDnd => toggle_dnd(&handle),
+                    HotkeyAction::AbortTask => computer::abort_from_hotkey(&handle),
+                    HotkeyAction::VoiceInput => {
+                        let _ = handle.emit("voice-input-toggle", ());
+                    }
+                }
+            }
+        })
+        .map_err(|e| e.to_string())
+}
+
+pub(crate) fn unregister_hotkey_accel<R: Runtime>(
+    app: &AppHandle<R>,
+    accel: &str,
+) -> Result<(), String> {
+    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
+    let shortcut: Shortcut = accel
+        .parse()
+        .map_err(|e| format!("无法解析热键 {accel}：{e}"))?;
+    app.global_shortcut()
+        .unregister(shortcut)
+        .map_err(|e| e.to_string())
+}
+
+/// Register every persisted hotkey at startup; failures are recorded per
+/// action so one occupied combination never blocks the others.
+pub(crate) fn register_hotkeys_at_startup<R: Runtime>(app: &AppHandle<R>) {
+    let state = app.state::<computer::Supervisor>();
+    for (action, accel) in state.hotkey_snapshot() {
+        match register_hotkey_action(app, action, &accel) {
+            Ok(()) => state.clear_hotkey_error(action),
+            Err(err) => {
+                log_startup(&format!(
+                    "hotkey registration failed action={} accel={} err={}",
+                    action.as_str(),
+                    accel,
+                    err
+                ));
+                state.set_hotkey_error(action, err);
+            }
+        }
+    }
+}
+
 /// 把插件错误转成 tauri::Error，便于用 `?` 传播。
 fn to_tauri_error<E: std::fmt::Display>(error: E) -> tauri::Error {
     tauri::Error::Anyhow(anyhow::anyhow!(error.to_string()))
@@ -681,8 +767,10 @@ fn set_panel_visible<R: Runtime>(app: AppHandle<R>, visible: bool) -> Result<(),
 struct Settings {
     do_not_disturb: bool,
     always_on_top: bool,
-    hotkey_toggle: &'static str,
-    hotkey_dnd: &'static str,
+    hotkey_toggle: String,
+    hotkey_dnd: String,
+    hotkey_abort: String,
+    hotkey_voice: String,
 }
 
 #[tauri::command]
@@ -691,11 +779,22 @@ fn get_settings<R: Runtime>(app: AppHandle<R>) -> Settings {
     // 先取出值再构造返回值：MutexGuard 必须在 `state` 借用结束前释放
     let do_not_disturb = *state.do_not_disturb.lock().expect("dnd mutex poisoned");
     let always_on_top = *state.always_on_top.lock().expect("top mutex poisoned");
+    let computer_state = app.state::<computer::Supervisor>();
+    let items = computer_state.hotkey_items();
+    let accel_of = |action: &str| {
+        items
+            .iter()
+            .find(|item| item.action == action)
+            .map(|item| item.accel.clone())
+            .unwrap_or_default()
+    };
     Settings {
         do_not_disturb,
         always_on_top,
-        hotkey_toggle: "Ctrl+Alt+D",
-        hotkey_dnd: "Ctrl+Alt+Q",
+        hotkey_toggle: accel_of("toggle_window"),
+        hotkey_dnd: accel_of("toggle_dnd"),
+        hotkey_abort: accel_of("abort_task"),
+        hotkey_voice: accel_of("voice_input"),
     }
 }
 
@@ -724,6 +823,11 @@ fn hide_window<R: Runtime>(app: AppHandle<R>) {
 
 #[tauri::command]
 fn quit_app<R: Runtime>(app: AppHandle<R>) {
+    quit_application(&app);
+}
+
+fn quit_application<R: Runtime>(app: &AppHandle<R>) {
+    computer::win::release_all_inputs();
     app.exit(0);
 }
 

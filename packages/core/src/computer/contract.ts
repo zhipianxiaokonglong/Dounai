@@ -31,6 +31,40 @@ export type SemanticToolName =
 
 export type SemanticToolRisk = "read" | "control" | "destructive";
 
+/** 监督者裁决等级（T1）：Rust 侧为最终裁决端。 */
+export type RiskLevel = "L0" | "L1" | "L2" | "L3";
+
+/** 展示给用户的七类风险标签。 */
+export type RiskCategory =
+  | "file_data"
+  | "disk_system"
+  | "property"
+  | "communication"
+  | "account_credentials"
+  | "install_change"
+  | "privacy_screen";
+
+export const RISK_LEVEL_LABELS: Record<RiskLevel, string> = {
+  L0: "L0 只读",
+  L1: "L1 普通",
+  L2: "L2 敏感",
+  L3: "L3 高危",
+};
+
+export const RISK_CATEGORY_LABELS: Record<RiskCategory, string> = {
+  file_data: "文件与数据",
+  disk_system: "磁盘与系统",
+  property: "财产与交易",
+  communication: "通信与社交",
+  account_credentials: "账号与凭证",
+  install_change: "安装与变更",
+  privacy_screen: "隐私与屏幕",
+};
+
+export type ApprovalButton = "deny" | "once" | "allow_for_task" | "acknowledge";
+export type ApprovalCardKind = "l1" | "l2" | "l3_confirm" | "l3_block" | "start_task" | "screen_share";
+export type ApprovalDecisionValue = "deny" | "once" | "allow_for_task" | "acknowledge";
+
 export interface SemanticToolDefinition {
   name: SemanticToolName;
   description: string;
@@ -41,6 +75,9 @@ export interface SemanticToolDefinition {
    * `app.launch` 默认需要确认；危险动作策略由总装层后续加密。
    */
   requiresApproval: boolean;
+  /** 基准风险等级/分类（参数与上下文升级由 Rust 监督者裁决）。 */
+  riskLevel: RiskLevel;
+  riskCategory: RiskCategory;
 }
 
 const objectSchema = (
@@ -74,6 +111,8 @@ export const SEMANTIC_TOOLS: readonly SemanticToolDefinition[] = [
     }),
     risk: "read",
     requiresApproval: false,
+    riskLevel: "L0",
+    riskCategory: "privacy_screen",
   },
   {
     name: "screen.focus",
@@ -81,6 +120,8 @@ export const SEMANTIC_TOOLS: readonly SemanticToolDefinition[] = [
     inputSchema: objectSchema({ [FOCUS_ARG]: { type: "string", maxLength: 200 } }, [FOCUS_ARG]),
     risk: "control",
     requiresApproval: false,
+    riskLevel: "L1",
+    riskCategory: "privacy_screen",
   },
   {
     name: "pointer.click",
@@ -96,6 +137,8 @@ export const SEMANTIC_TOOLS: readonly SemanticToolDefinition[] = [
     ),
     risk: "control",
     requiresApproval: false,
+    riskLevel: "L1",
+    riskCategory: "privacy_screen",
   },
   {
     name: "pointer.drag",
@@ -111,6 +154,8 @@ export const SEMANTIC_TOOLS: readonly SemanticToolDefinition[] = [
     ),
     risk: "control",
     requiresApproval: false,
+    riskLevel: "L1",
+    riskCategory: "file_data",
   },
   {
     name: "pointer.scroll",
@@ -126,6 +171,8 @@ export const SEMANTIC_TOOLS: readonly SemanticToolDefinition[] = [
     ),
     risk: "control",
     requiresApproval: false,
+    riskLevel: "L1",
+    riskCategory: "privacy_screen",
   },
   {
     name: "keyboard.type",
@@ -139,6 +186,8 @@ export const SEMANTIC_TOOLS: readonly SemanticToolDefinition[] = [
     ),
     risk: "control",
     requiresApproval: false,
+    riskLevel: "L1",
+    riskCategory: "privacy_screen",
   },
   {
     name: "keyboard.hotkey",
@@ -156,6 +205,8 @@ export const SEMANTIC_TOOLS: readonly SemanticToolDefinition[] = [
     ),
     risk: "control",
     requiresApproval: false,
+    riskLevel: "L1",
+    riskCategory: "privacy_screen",
   },
   {
     name: "app.launch",
@@ -169,6 +220,8 @@ export const SEMANTIC_TOOLS: readonly SemanticToolDefinition[] = [
     ),
     risk: "control",
     requiresApproval: true,
+    riskLevel: "L1",
+    riskCategory: "install_change",
   },
   {
     name: "task.stop",
@@ -176,6 +229,8 @@ export const SEMANTIC_TOOLS: readonly SemanticToolDefinition[] = [
     inputSchema: objectSchema({ reason: { type: "string", maxLength: 200 } }),
     risk: "control",
     requiresApproval: false,
+    riskLevel: "L0",
+    riskCategory: "privacy_screen",
   },
 ];
 
@@ -234,7 +289,12 @@ export interface ComputerTask {
   modelId: string | null;
 }
 
-export type ApprovalKind = "screen_share" | "destructive" | "tool_scope";
+export type ApprovalKind =
+  | "screen_share"
+  | "destructive"
+  | "tool_scope"
+  | "start_task"
+  | "l3_confirm";
 
 export interface ApprovalAction {
   tool: SemanticToolName;
@@ -243,16 +303,54 @@ export interface ApprovalAction {
 }
 
 export interface ApprovalRequest {
+  /** Rust 监督者返回的卡片 ID（仅由监督者生成时存在）。 */
+  id?: string;
   taskId: string;
   kind: ApprovalKind;
   summary: string;
   actions: ApprovalAction[];
+  /** 监督者分级/分类与卡片展示字段（T1 对齐，均可选以兼容旧调用）。 */
+  tool?: SemanticToolName;
+  arguments?: Record<string, unknown>;
+  riskLevel?: RiskLevel;
+  riskCategory?: RiskCategory;
+  levelLabel?: string;
+  categoryLabel?: string;
+  title?: string;
+  target?: string;
+  reversible?: boolean;
+  buttons?: ApprovalButton[];
+  requiresRiskAck?: boolean;
+  allowForTask?: boolean;
+  rememberAppMinutes?: number;
+  hardDeny?: boolean;
+  /** 执行该动作时的活动窗口/目标路径/URL/屏幕文本（由桥接层补充）。 */
+  context?: {
+    activeApp?: string;
+    activeTitle?: string;
+    targetPath?: string;
+    url?: string;
+    screenText?: string;
+    isPasswordField?: boolean;
+    closeUnsaved?: boolean;
+    formatOrPartition?: boolean;
+    deleteSystemFile?: boolean;
+    modelReportedRisk?: string;
+  };
+  stepTokens?: number;
 }
 
 export interface ApprovalDecision {
   approved: boolean;
-  /** 任务内记住决定；P0 仅透传，策略在总装层。 */
+  /** Rust 监督者的裁决字符串：deny / once / allow_for_task / allow。 */
+  decision?: ApprovalDecisionValue | "allow";
   rememberForTask?: boolean;
+  /** L3 二次确认必须为 true（用户在卡片勾选「我了解风险」）。 */
+  acknowledgedRisk?: boolean;
+  riskLevel?: RiskLevel;
+  riskCategory?: RiskCategory;
+  blocked?: boolean;
+  source?: string;
   reason?: string;
 }
 
