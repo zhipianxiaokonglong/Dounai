@@ -7,6 +7,7 @@ export * from "./computer/contract.js";
 export * from "./computer/agent-loop.js";
 export * from "./computer/dexkit.js";
 export * from "./computer/llm-port.js";
+export * from "./computer/local-fallback.js";
 export * from "./orchestrator/index.js";
 export * from "./upstream/adapters.js";
 export * from "./upstream/multipart.js";

@@ -194,6 +194,8 @@ export interface ModelEntry {
   /** 不可用原因（如 missing_api_key） */
   unavailableReason: string | null;
   verification: string;
+  /** 模型是否声明支持工具调用（来自 OmniNexus capabilities.supportsTools）。 */
+  supportsTools?: boolean;
 }
 
 /** 解析 `/v1/models` 的返回体。 */
@@ -225,6 +227,7 @@ export function parseModels(raw: unknown): ModelEntry[] {
         ? item.unavailableReason
         : null,
       verification: str(item.verification) || "unknown",
+      supportsTools: caps.supportsTools === true,
     });
   }
   return out;

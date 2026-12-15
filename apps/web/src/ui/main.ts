@@ -13,9 +13,11 @@ import {
   DexKitComputerPort,
   InputAdapter,
   LLMAdapter,
+  LOCAL_TEXT_MODEL_HINT,
   Orchestrator,
   OutputAdapter,
   createLLMAgentModelPort,
+  createLocalTextModelPort,
   modelSupportsImage,
   allowedActions,
   type AgentModelPort,
@@ -122,11 +124,18 @@ function dexkitPort(): DexKitComputerPort {
 
 const computerModelPort: AgentModelPort = {
   plan(request) {
-    const port = createLLMAgentModelPort(adapters.llm, {
+    const selectedModel = el.modelSelect.value || settings.model;
+    const entry = knownModels.find((model) => model.id === selectedModel);
+    const options = {
       sessionId: sessions.current() ?? "",
-      ...(el.modelSelect.value || settings.model ? { model: el.modelSelect.value || settings.model } : {}),
+      ...(selectedModel ? { model: selectedModel } : {}),
       ...(currentPromptProfile ? { promptProfile: currentPromptProfile } : {}),
-    });
+    };
+    // T6：明确不支持工具调用的模型改走 JSON 文本降级协议（不静默丢工具）。
+    const port =
+      entry?.supportsTools === false
+        ? createLocalTextModelPort(adapters.llm, { ...options, visionSupported: false })
+        : createLLMAgentModelPort(adapters.llm, options);
     return port.plan(request);
   },
 };
@@ -1368,7 +1377,9 @@ function updateModelHint(): void {
     return;
   }
   const vision = entry.inputModalities.includes("image") ? "可看图" : "不支持图片";
-  el.modelHint.textContent = `${entry.providerName || "?"} · ${vision}`;
+  const toolHint =
+    entry.supportsTools === false ? ` · ${LOCAL_TEXT_MODEL_HINT}` : "";
+  el.modelHint.textContent = `${entry.providerName || "?"} · ${vision}${toolHint}`;
 }
 
 el.composer.addEventListener("submit", (event) => {
