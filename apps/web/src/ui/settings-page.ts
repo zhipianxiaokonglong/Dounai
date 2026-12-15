@@ -8,8 +8,9 @@
  */
 
 import { InputAdapter, LLMAdapter, OutputAdapter } from "@dounai/core";
-import { loadSettings, saveSettings } from "./settings.js";
+import { loadSettings, saveSettings, normalizeComputerSettings } from "./settings.js";
 import { emitAppEvent, invokeApp, openModuleAdmin } from "./bridge.js";
+import { ComputerBridge, type HotkeyItemData } from "./computer-bridge.js";
 import { createHttpClient } from "./transport.js";
 import {
   AVATAR_DRIVERS,
@@ -45,6 +46,15 @@ const el = {
   avatarNote: must<HTMLElement>("avatar-note"),
   dnd: must<HTMLInputElement>("dnd"),
   alwaysTop: must<HTMLInputElement>("always-top"),
+  computerEnabled: must<HTMLInputElement>("computer-enabled"),
+  computerPolicy: must<HTMLSelectElement>("computer-policy"),
+  computerReadonly: must<HTMLInputElement>("computer-readonly"),
+  computerDexkitUrl: must<HTMLInputElement>("computer-dexkit-url"),
+  computerCursorThreshold: must<HTMLInputElement>("computer-cursor-threshold"),
+  computerNote: must<HTMLElement>("computer-note"),
+  hotkeyList: must<HTMLElement>("hotkey-list"),
+  hotkeyResetAll: must<HTMLButtonElement>("hotkey-reset-all"),
+  hotkeyNote: must<HTMLElement>("hotkey-note"),
   note: must<HTMLElement>("page-note"),
 };
 
@@ -329,6 +339,203 @@ for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>("[d
 }
 
 /* ------------------------------------------------------------------ */
+/* 电脑操作能力配置（T2）                                               */
+/* ------------------------------------------------------------------ */
+
+const computerBridge = new ComputerBridge();
+let hotkeyItems: HotkeyItemData[] = [];
+let recordingCleanup: (() => void) | null = null;
+
+function setComputerNote(message: string, tone: "ok" | "error" | "info" = "info"): void {
+  el.computerNote.textContent = message;
+  el.computerNote.dataset.tone = tone === "info" ? "" : tone;
+}
+
+function setHotkeyNote(message: string, tone: "ok" | "error" | "info" = "info"): void {
+  el.hotkeyNote.textContent = message;
+  el.hotkeyNote.dataset.tone = tone === "info" ? "" : tone;
+}
+
+function renderComputerSettings(): void {
+  const config = normalizeComputerSettings(settings.computer);
+  el.computerEnabled.checked = config.enabled;
+  el.computerPolicy.value = config.policyMode;
+  el.computerReadonly.checked = config.readonly;
+  el.computerDexkitUrl.value = config.dexkitUrl;
+  el.computerCursorThreshold.value = String(config.cursorThresholdPx);
+}
+
+async function applyComputerSettings(): Promise<void> {
+  settings.computer = normalizeComputerSettings({
+    enabled: el.computerEnabled.checked,
+    policyMode: el.computerPolicy.value as typeof settings.computer.policyMode,
+    readonly: el.computerReadonly.checked,
+    dexkitUrl: el.computerDexkitUrl.value,
+    cursorThresholdPx: Number(el.computerCursorThreshold.value),
+  });
+  saveSettings(settings);
+  renderComputerSettings();
+  await emitAppEvent("dounai://computer-settings", settings.computer);
+  if (!computerBridge.isAvailable()) {
+    setComputerNote("已保存到本地（当前不在桌面应用中，未同步到监督者）。", "ok");
+    return;
+  }
+  try {
+    await computerBridge.setMode(settings.computer.policyMode);
+    await computerBridge.setReadonly(settings.computer.readonly);
+    await computerBridge.setDexkitUrl(settings.computer.dexkitUrl);
+    await computerBridge.setCursorThreshold(settings.computer.cursorThresholdPx);
+    setComputerNote("电脑操作设置已保存并生效。", "ok");
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    setComputerNote(`已保存到本地，但同步监督者失败：${message}`, "error");
+  }
+}
+
+el.computerEnabled.addEventListener("change", () => void applyComputerSettings());
+el.computerPolicy.addEventListener("change", () => void applyComputerSettings());
+el.computerReadonly.addEventListener("change", () => void applyComputerSettings());
+el.computerDexkitUrl.addEventListener("change", () => void applyComputerSettings());
+el.computerCursorThreshold.addEventListener("change", () => void applyComputerSettings());
+
+function uiKeyName(event: KeyboardEvent): string {
+  const key = event.key;
+  if (key === " ") return "Space";
+  if (key === "Escape") return "Esc";
+  if (key.length === 1) return key.toUpperCase();
+  if (/^F\d{1,2}$/i.test(key)) return key.toUpperCase();
+  const map: Record<string, string> = {
+    Tab: "Tab",
+    Enter: "Enter",
+    Backspace: "Backspace",
+    Delete: "Delete",
+    Insert: "Insert",
+    Home: "Home",
+    End: "End",
+    PageUp: "PageUp",
+    PageDown: "PageDown",
+    ArrowUp: "Up",
+    ArrowDown: "Down",
+    ArrowLeft: "Left",
+    ArrowRight: "Right",
+  };
+  return map[key] ?? key;
+}
+
+function stopRecording(): void {
+  recordingCleanup?.();
+  recordingCleanup = null;
+}
+
+function beginHotkeyRecording(action: string): void {
+  stopRecording();
+  setHotkeyNote("请按下新的热键组合（至少一个修饰键，Esc 取消）…");
+  const handler = (event: KeyboardEvent): void => {
+    if (["Control", "Alt", "Shift", "Meta"].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "Escape") {
+      stopRecording();
+      setHotkeyNote("已取消录制。");
+      renderHotkeys(hotkeyItems);
+      return;
+    }
+    const parts: string[] = [];
+    if (event.ctrlKey) parts.push("Ctrl");
+    if (event.altKey) parts.push("Alt");
+    if (event.shiftKey) parts.push("Shift");
+    if (event.metaKey) parts.push("Win");
+    parts.push(uiKeyName(event));
+    stopRecording();
+    void computerBridge
+      .setHotkey(action, parts.join("+"))
+      .then((items) => {
+        hotkeyItems = items;
+        renderHotkeys(items);
+        setHotkeyNote("热键已更新并立即生效。", "ok");
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setHotkeyNote(`热键设置失败：${message}`, "error");
+        void loadHotkeys();
+      });
+  };
+  window.addEventListener("keydown", handler, true);
+  recordingCleanup = () => window.removeEventListener("keydown", handler, true);
+}
+
+function renderHotkeys(items: HotkeyItemData[]): void {
+  el.hotkeyList.replaceChildren();
+  if (items.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "hint";
+    empty.textContent = computerBridge.isAvailable()
+      ? "暂无热键数据。"
+      : "当前不在桌面应用中，无法读取/修改全局热键。";
+    el.hotkeyList.appendChild(empty);
+    return;
+  }
+  for (const item of items) {
+    const row = document.createElement("div");
+    row.className = "hotkey-row";
+    const label = document.createElement("span");
+    label.className = "hotkey-row__label";
+    label.textContent = item.label;
+    const kbd = document.createElement("kbd");
+    kbd.textContent = item.accel;
+    const error = document.createElement("span");
+    error.className = "hotkey-row__error";
+    error.textContent = item.error ?? "";
+    const record = document.createElement("button");
+    record.type = "button";
+    record.className = "btn btn--ghost";
+    record.textContent = "录制";
+    record.addEventListener("click", () => beginHotkeyRecording(item.action));
+    const reset = document.createElement("button");
+    reset.type = "button";
+    reset.className = "btn btn--ghost";
+    reset.textContent = "恢复默认";
+    reset.title = `默认：${item.defaultAccel}`;
+    reset.addEventListener("click", () => {
+      void computerBridge
+        .resetHotkey(item.action)
+        .then((next) => {
+          hotkeyItems = next;
+          renderHotkeys(next);
+          setHotkeyNote("已恢复默认热键。", "ok");
+        })
+        .catch((err: unknown) => {
+          const message = err instanceof Error ? err.message : String(err);
+          setHotkeyNote(`恢复默认失败：${message}`, "error");
+          void loadHotkeys();
+        });
+    });
+    row.append(label, kbd, error, record, reset);
+    el.hotkeyList.appendChild(row);
+  }
+}
+
+async function loadHotkeys(): Promise<void> {
+  hotkeyItems = await computerBridge.listHotkeys();
+  renderHotkeys(hotkeyItems);
+}
+
+el.hotkeyResetAll.addEventListener("click", () => {
+  void computerBridge
+    .resetHotkey(undefined)
+    .then((next) => {
+      hotkeyItems = next;
+      renderHotkeys(next);
+      setHotkeyNote("全部热键已恢复默认。", "ok");
+    })
+    .catch((err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      setHotkeyNote(`恢复默认失败：${message}`, "error");
+      void loadHotkeys();
+    });
+});
+
+/* ------------------------------------------------------------------ */
 /* 桌面行为                                                            */
 /* ------------------------------------------------------------------ */
 
@@ -370,6 +577,8 @@ el.refresh.addEventListener("click", () => void refreshStatus());
 
 renderVolume(currentVolume);
 loadAvatarSettings();
+renderComputerSettings();
+void loadHotkeys();
 void loadAudioDevices();
 void loadDesktopSettings();
 void refreshStatus();

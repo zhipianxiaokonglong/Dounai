@@ -49,7 +49,9 @@
           <div id="empty-hint" class="panel__empty">说点什么吧，我在。</div>
         </div>
 
+        <div id="computer-bar" class="computer-bar" hidden></div>
         <div id="notice" class="panel__notice" hidden></div>
+        <div id="approval-card" class="approval-card" hidden></div>
 
         <!-- 待发送图片：选中后先留在这里，用户可以补文字、确认无误再发送 -->
         <div id="attachment" class="panel__attachment" hidden>
@@ -69,6 +71,15 @@
         <form id="composer" class="panel__composer">
           <button id="btn-image" class="tool-btn" type="button" title="发送图片" aria-label="发送图片">
             🖼
+          </button>
+          <button
+            id="btn-computer"
+            class="tool-btn"
+            type="button"
+            title="操作电脑（输入「操作电脑：任务」）"
+            aria-label="操作电脑"
+          >
+            🖥
           </button>
           <button
             id="btn-voice"

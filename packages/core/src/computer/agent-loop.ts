@@ -32,6 +32,8 @@ export interface AgentLoopDeps {
 export interface AgentLoopOptions {
   /** 单任务最多几次模型往返；到限即停，避免死循环。 */
   maxSteps?: number;
+  /** 每个电脑任务开始前必须让用户点击「我在电脑前，开始任务」。 */
+  requirePresenceConfirmation?: boolean;
   /**
    * 读屏并可能把屏幕内容交给云模型前，是否先要一次「屏幕分享」同意。
    * P0 使用 mock/假适配器，默认关闭；P1 真实读屏时必须打开。
@@ -133,6 +135,28 @@ export class AgentLoop {
 
     if (this.cancelled) {
       return this.finishCancelled(task, emit, narrations);
+    }
+
+    if (this.options.requirePresenceConfirmation) {
+      task.status = "awaiting_approval";
+      emit(task);
+      say("开始前需要你确认在电脑前");
+      let decision: ApprovalDecision;
+      try {
+        decision = await this.deps.approvals.request({
+          taskId: task.id,
+          kind: "start_task",
+          summary: "我已在电脑前，开始任务",
+          actions: [],
+        });
+      } catch {
+        decision = { approved: false, reason: "approval_unavailable" };
+      }
+      if (!decision.approved) {
+        return this.finishCancelled(task, emit, narrations, "好的，那先不开始。");
+      }
+      task.status = "observing";
+      emit(task);
     }
 
     if (this.options.requireScreenShareApproval) {

@@ -116,6 +116,59 @@
 
       <section class="card">
         <div class="card-head">
+          <h2>电脑操作（DexKit）</h2>
+          <span class="subtle">总装层只负责编排、审批与呈现；真实动作在本机由监督者裁决。</span>
+        </div>
+
+        <label class="switch">
+          <input id="computer-enabled" type="checkbox" />
+          <span>启用电脑操作能力（显式输入「操作电脑：任务」）</span>
+        </label>
+
+        <label class="field">
+          <span>敏感动作策略</span>
+          <select id="computer-policy">
+            <option value="ask_once">敏感动作问一次（默认）</option>
+            <option value="ask_every">每次都问</option>
+            <option value="allow_all">普通与敏感动作自动放行（L3 仍拦截）</option>
+          </select>
+        </label>
+
+        <label class="switch">
+          <input id="computer-readonly" type="checkbox" />
+          <span>只读模式（仅看屏幕回答，拒绝一切动作）</span>
+        </label>
+
+        <label class="field">
+          <span>DexKit 本机地址</span>
+          <input id="computer-dexkit-url" type="text" spellcheck="false" placeholder="http://127.0.0.1:8104" />
+        </label>
+
+        <label class="field">
+          <span>鼠标拉远急停阈值（像素，0 关闭）</span>
+          <input id="computer-cursor-threshold" type="number" min="0" max="2000" step="10" />
+        </label>
+
+        <p class="hint">
+          未安装 DexKit 或服务不可达时，电脑操作会明确提示不可用，不影响聊天。
+        </p>
+        <p class="note" id="computer-note"></p>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>热键</h2>
+          <span class="subtle">全局有效；点击「录制」后按下新组合（至少一个修饰键）。</span>
+        </div>
+        <div id="hotkey-list" class="hotkey-list"></div>
+        <div class="range-row">
+          <button id="hotkey-reset-all" class="btn btn--ghost" type="button">全部恢复默认</button>
+        </div>
+        <p class="hint" id="hotkey-note">热键保存在本机监督者配置中，重启后保持。</p>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
           <h2>桌面</h2>
         </div>
 

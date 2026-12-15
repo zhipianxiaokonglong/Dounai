@@ -348,3 +348,18 @@ kbd {
 .note[data-tone="ok"] {
   color: var(--ok);
 }
+
+/* T2 computer-use settings & hotkeys */
+.hotkey-list { display: grid; gap: 8px; margin-bottom: 10px; }
+.hotkey-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.hotkey-row__label { font-size: 13px; }
+.hotkey-row__error { color: #b33; font-size: 12px; grid-column: 1 / -1; }
+.hotkey-row__error:empty { display: none; }

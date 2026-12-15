@@ -43,6 +43,49 @@ export interface DounaiSettings {
   doNotDisturb: boolean;
   /** 全局唤起快捷键（展示用；实际注册在主进程） */
   hotkey: string;
+  computer: ComputerSettings;
+}
+
+export type ComputerPolicyMode = "allow_all" | "ask_once" | "ask_every";
+
+export interface ComputerSettings {
+  enabled: boolean;
+  policyMode: ComputerPolicyMode;
+  dexkitUrl: string;
+  readonly: boolean;
+  cursorThresholdPx: number;
+}
+
+export const DEFAULT_COMPUTER_SETTINGS: ComputerSettings = {
+  enabled: true,
+  policyMode: "ask_once",
+  dexkitUrl: "http://127.0.0.1:8104",
+  readonly: false,
+  cursorThresholdPx: 450,
+};
+
+export function normalizeComputerSettings(
+  value: Partial<ComputerSettings> | undefined | null,
+): ComputerSettings {
+  const input = value ?? {};
+  const policyMode: ComputerPolicyMode =
+    input.policyMode === "allow_all" || input.policyMode === "ask_every"
+      ? input.policyMode
+      : "ask_once";
+  const threshold =
+    typeof input.cursorThresholdPx === "number" && Number.isFinite(input.cursorThresholdPx)
+      ? Math.max(50, Math.min(2000, Math.round(input.cursorThresholdPx)))
+      : DEFAULT_COMPUTER_SETTINGS.cursorThresholdPx;
+  return {
+    enabled: input.enabled !== false,
+    policyMode,
+    dexkitUrl:
+      typeof input.dexkitUrl === "string" && input.dexkitUrl.trim()
+        ? input.dexkitUrl.trim()
+        : DEFAULT_COMPUTER_SETTINGS.dexkitUrl,
+    readonly: input.readonly === true,
+    cursorThresholdPx: threshold,
+  };
 }
 
 /** 仅用于读取旧 localStorage 的一次性迁移。 */
@@ -93,6 +136,7 @@ export const DEFAULT_SETTINGS: DounaiSettings = {
   },
   doNotDisturb: false,
   hotkey: "Ctrl+Alt+D",
+  computer: { ...DEFAULT_COMPUTER_SETTINGS },
 };
 
 function migrateDriverConfigs(parsed: LegacySettings): Record<string, unknown> {
@@ -132,6 +176,7 @@ export function loadSettings(): DounaiSettings {
       driverConfigs,
       endpoints: { ...DEFAULT_SETTINGS.endpoints, ...(parsed.endpoints ?? {}) },
       theme: { ...DEFAULT_SETTINGS.theme, ...(parsed.theme ?? {}) },
+      computer: normalizeComputerSettings(parsed.computer),
     };
   } catch {
     // 存储损坏时回到默认值，不让 UI 因设置读取失败而白屏

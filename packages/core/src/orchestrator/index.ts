@@ -25,6 +25,7 @@ import type { CatalogPort } from "../ports/catalog.js";
 import type { SessionStore } from "../ports/session.js";
 import { createSessionId } from "../session.js";
 import type { AgentLoop } from "../computer/agent-loop.js";
+import type { ComputerTask } from "../computer/contract.js";
 import { moduleUnavailable, toNotice } from "./notices.js";
 import {
   type InputAdapter,
@@ -588,7 +589,11 @@ export class Orchestrator {
    */
   async submitComputerTask(
     goal: string,
-    options: { sessionId?: string } = {},
+    options: {
+      sessionId?: string;
+      onTask?: (task: ComputerTask) => void;
+      onNarration?: (text: string) => void;
+    } = {},
   ): Promise<TurnSnapshot> {
     const agent = this.deps.computer;
     const trimmed = goal.trim();
@@ -618,15 +623,17 @@ export class Orchestrator {
     let finalText = "";
     try {
       const result = await agent.run(trimmed, {
-        onNarration: (text) => this.patch({ narration: text }),
+        onNarration: (text) => {
+          this.patch({ narration: text });
+          options.onNarration?.(text);
+        },
         onTask: (task) => {
           if (task.status === "awaiting_approval") {
             this.patch({ state: "awaiting", narration: "这一步需要你点允许" });
-            return;
-          }
-          if (task.status === "observing" || task.status === "acting") {
+          } else if (task.status === "observing" || task.status === "acting") {
             this.patch({ state: "working" });
           }
+          options.onTask?.(task);
         },
       });
       finalText = result.text;

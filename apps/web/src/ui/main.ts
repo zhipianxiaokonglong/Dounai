@@ -8,13 +8,19 @@
  */
 
 import {
+  AgentLoop,
   DEFAULT_ENDPOINTS,
+  DexKitComputerPort,
   InputAdapter,
   LLMAdapter,
   Orchestrator,
   OutputAdapter,
+  createLLMAgentModelPort,
   modelSupportsImage,
   allowedActions,
+  type AgentModelPort,
+  type ApprovalDecision,
+  type ComputerUsePort,
   type ModelEntry,
   type TurnSnapshot,
 } from "@dounai/core";
@@ -27,6 +33,12 @@ import { createAudioEnvelope } from "../audio/envelope.js";
 import { LogoAvatarRenderer } from "../avatar/renderers/logo.js";
 import { loadSettings, saveSettings } from "./settings.js";
 import { formatNotice } from "./notices.js";
+import {
+  ComputerBridge,
+  notifyTaskProgress,
+  parseComputerCommand,
+  type BridgeApprovalCard,
+} from "./computer-bridge.js";
 import { createHttpClient } from "./transport.js";
 import { createMediaResolver } from "./media.js";
 import { LocalSessionStore } from "./session-store.js";
@@ -71,6 +83,9 @@ const el = {
   attachmentName: must<HTMLElement>("attachment-name"),
   btnAttachmentRemove: must<HTMLButtonElement>("btn-attachment-remove"),
   promptSelect: must<HTMLSelectElement>("prompt-select"),
+  btnComputer: must<HTMLButtonElement>("btn-computer"),
+  computerBar: must<HTMLElement>("computer-bar"),
+  approvalCard: must<HTMLElement>("approval-card"),
 };
 
 function must<T extends HTMLElement>(id: string): T {
@@ -93,6 +108,46 @@ const adapters = {
   llm: new LLMAdapter(endpoints.llm, createHttpClient()),
   output: new OutputAdapter(endpoints.output, createHttpClient()),
 };
+
+/** T2：电脑操作桥接与 AgentLoop（工具端口每次按当前设置构造 DexKit 地址）。 */
+const computerBridge = new ComputerBridge();
+
+function currentComputerConfig() {
+  return loadSettings().computer;
+}
+
+function dexkitPort(): DexKitComputerPort {
+  return new DexKitComputerPort(currentComputerConfig().dexkitUrl, createHttpClient());
+}
+
+const computerModelPort: AgentModelPort = {
+  plan(request) {
+    const port = createLLMAgentModelPort(adapters.llm, {
+      sessionId: sessions.current() ?? "",
+      ...(el.modelSelect.value || settings.model ? { model: el.modelSelect.value || settings.model } : {}),
+      ...(currentPromptProfile ? { promptProfile: currentPromptProfile } : {}),
+    });
+    return port.plan(request);
+  },
+};
+
+const computerPort: ComputerUsePort = {
+  health: () => dexkitPort().health(),
+  observe: (request) => dexkitPort().observe(request),
+  act: (request) => dexkitPort().act(request),
+  cancel: (taskId) => dexkitPort().cancel(taskId),
+};
+
+const computerAgent = new AgentLoop(
+  { model: computerModelPort, computer: computerPort, approvals: computerBridge },
+  {
+    maxSteps: 30,
+    // 开始前确认由 main.ts 的 sendComputerTask 先弹「我在电脑前」卡片，
+    // 通过后先通知 Rust 启动任务（拿到监督者任务 ID），再进入工具循环。
+    requirePresenceConfirmation: false,
+    requireScreenShareApproval: true,
+  },
+);
 
 let lastSnapshot: TurnSnapshot | null = null;
 let pendingText = "";
@@ -144,10 +199,157 @@ const orchestrator = new Orchestrator(
       scheduleRender(snapshot);
     },
   },
-  { sessions },
+  { sessions, computer: computerAgent },
 );
 
 const turns = new TurnRunner(orchestrator, history);
+
+/* ------------------------------------------------------------------ */
+/* 电脑操作：授权卡渲染（T2）                                           */
+/* ------------------------------------------------------------------ */
+
+let activeApprovalCard: BridgeApprovalCard | null = null;
+
+function clearApprovalCard(): void {
+  activeApprovalCard = null;
+  el.approvalCard.hidden = true;
+  el.approvalCard.replaceChildren();
+}
+
+function approvalButtonLabel(card: BridgeApprovalCard, button: string): string {
+  if (button === "deny") return card.kind === "start_task" ? "暂不开始" : "拒绝";
+  if (button === "allow_for_task") {
+    return card.rememberAppMinutes > 0
+      ? `本任务允许（记住 ${card.rememberAppMinutes} 分钟）`
+      : "本任务允许";
+  }
+  if (button === "acknowledge") return "知道了";
+  if (card.requiresRiskAck) return "我了解风险，仅此一次";
+  if (card.kind === "start_task") return "我在电脑前，开始任务";
+  if (card.kind === "screen_share") return "允许看屏幕";
+  return "仅此一次";
+}
+
+function renderApprovalCard(card: BridgeApprovalCard): void {
+  activeApprovalCard = card;
+  el.approvalCard.hidden = false;
+  el.approvalCard.dataset.level = card.riskLevel;
+  el.approvalCard.dataset.kind = card.kind;
+  el.approvalCard.replaceChildren();
+
+  const title = document.createElement("div");
+  title.className = "approval-card__title";
+  title.textContent = card.hardDeny
+    ? "L3 高危 · 该操作已被安全策略禁止"
+    : `${card.levelLabel} · ${card.categoryLabel}`;
+  el.approvalCard.appendChild(title);
+
+  const summary = document.createElement("div");
+  summary.className = "approval-card__summary";
+  summary.textContent = card.summary;
+  el.approvalCard.appendChild(summary);
+
+  const meta = document.createElement("div");
+  meta.className = "approval-card__meta";
+  const lines: string[] = [];
+  if (card.tool && card.kind !== "start_task") lines.push(`工具：${card.tool}`);
+  if (card.target) lines.push(`目标：${card.target}`);
+  lines.push(`可撤销：${card.reversible ? "是" : "否"}`);
+  meta.textContent = lines.join("  ·  ");
+  el.approvalCard.appendChild(meta);
+
+  let riskCheckbox: HTMLInputElement | null = null;
+  if (card.requiresRiskAck) {
+    const label = document.createElement("label");
+    label.className = "approval-card__ack";
+    riskCheckbox = document.createElement("input");
+    riskCheckbox.type = "checkbox";
+    const text = document.createElement("span");
+    text.textContent = "我了解风险（仅此一次，不可本任务允许）";
+    label.appendChild(riskCheckbox);
+    label.appendChild(text);
+    el.approvalCard.appendChild(label);
+  }
+
+  const errorLine = document.createElement("div");
+  errorLine.className = "approval-card__error";
+  el.approvalCard.appendChild(errorLine);
+
+  const actions = document.createElement("div");
+  actions.className = "approval-card__actions";
+  const buttons: string[] = card.hardDeny
+    ? ["acknowledge"]
+    : card.buttons.length > 0
+      ? card.buttons
+      : ["deny", "once"];
+
+  for (const button of buttons) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `approval-card__btn approval-card__btn--${button}`;
+    btn.textContent = approvalButtonLabel(card, button);
+    btn.dataset.action = button;
+    if (button === "once" && card.requiresRiskAck && riskCheckbox) {
+      btn.disabled = !riskCheckbox.checked;
+      riskCheckbox.addEventListener("change", () => {
+        btn.disabled = !riskCheckbox!.checked;
+      });
+    }
+    btn.addEventListener("click", () => {
+      if (card.requiresRiskAck && button === "once" && !riskCheckbox?.checked) {
+        errorLine.textContent = "请先勾选「我了解风险」";
+        return;
+      }
+      const decision: ApprovalDecision =
+        button === "deny" || button === "acknowledge"
+          ? {
+              approved: false,
+              decision: "deny",
+              riskLevel: card.riskLevel,
+              riskCategory: card.riskCategory,
+              reason: button === "acknowledge" ? "hard_deny_acknowledged" : "user_denied",
+            }
+          : button === "allow_for_task"
+            ? {
+                approved: true,
+                decision: "allow_for_task",
+                rememberForTask: true,
+                riskLevel: card.riskLevel,
+                riskCategory: card.riskCategory,
+              }
+            : {
+                approved: true,
+                decision: "once",
+                acknowledgedRisk: card.requiresRiskAck,
+                riskLevel: card.riskLevel,
+                riskCategory: card.riskCategory,
+              };
+      for (const node of actions.querySelectorAll<HTMLButtonElement>("button")) {
+        node.disabled = true;
+      }
+      void computerBridge
+        .resolveApproval(card.id, decision)
+        .then(() => clearApprovalCard())
+        .catch((error: unknown) => {
+          const message = error instanceof Error ? error.message : String(error);
+          errorLine.textContent = `提交失败：${message}`;
+          for (const node of actions.querySelectorAll<HTMLButtonElement>("button")) {
+            node.disabled = false;
+          }
+        });
+    });
+    actions.appendChild(btn);
+  }
+  el.approvalCard.appendChild(actions);
+}
+
+computerBridge.onApprovalRequest((card) => renderApprovalCard(card));
+computerBridge.onAborted((info) => {
+  clearApprovalCard();
+  el.notice.hidden = false;
+  el.notice.dataset.tone = "warn";
+  el.notice.textContent = info.message || "任务已中止";
+});
 
 /* ------------------------------------------------------------------ */
 /* 历史记录（宿主侧，仅文本）                                          */
@@ -245,6 +447,7 @@ function render(snapshot: TurnSnapshot, text: string): void {
   renderThinkingHint(snapshot);
   renderStream(snapshot, text);
   renderNotice(snapshot);
+  renderComputerBar(snapshot);
   renderControls(snapshot);
 }
 
@@ -425,6 +628,23 @@ function renderNotice(snapshot: TurnSnapshot): void {
   el.notice.hidden = false;
   el.notice.textContent = formatNotice(snapshot.notice);
   el.notice.dataset.tone = snapshot.state === "degraded" ? "error" : "warn";
+}
+
+/** 电脑操作进行中的旁白/等待条（不显示屏幕正文）。 */
+function renderComputerBar(snapshot: TurnSnapshot): void {
+  const computerState =
+    snapshot.state === "working" ||
+    snapshot.state === "awaiting" ||
+    (snapshot.state === "thinking" && Boolean(snapshot.narration));
+  if (!computerState) {
+    el.computerBar.hidden = true;
+    el.computerBar.textContent = "";
+    return;
+  }
+  const fallback = snapshot.state === "awaiting" ? "这一步需要你点允许" : "我正在操作电脑…";
+  el.computerBar.hidden = false;
+  el.computerBar.dataset.mode = snapshot.state === "awaiting" ? "awaiting" : "working";
+  el.computerBar.textContent = snapshot.narration || fallback;
 }
 
 function renderControls(snapshot: TurnSnapshot): void {
@@ -1012,6 +1232,12 @@ function clearPendingImage(): void {
 /* 语音入口：点击开始录音，再点结束并上传 */
 el.btnVoice.addEventListener("click", () => void toggleRecording());
 
+/* 电脑操作入口：只预填显式前缀，不自动提交、不做关键词识别 */
+el.btnComputer.addEventListener("click", () => {
+  if (!el.input.value.trim()) el.input.value = "操作电脑：";
+  el.input.focus();
+});
+
 /* 提示词切换：直接作用于下一轮（模型层支持每轮覆盖） */
 el.promptSelect.addEventListener("change", () => {
   currentPromptProfile = el.promptSelect.value;
@@ -1157,6 +1383,16 @@ async function send(raw: string): Promise<void> {
   const text = raw.trim();
   if (!text || busy) return;
 
+  const computerGoal = parseComputerCommand(text);
+  if (computerGoal !== null) {
+    if (!computerGoal) {
+      showLocalError(new Error("请在「操作电脑：」后写出任务目标"));
+      return;
+    }
+    await sendComputerTask(computerGoal, text);
+    return;
+  }
+
   stopLveSpeech();
   busy = true;
   el.input.value = "";
@@ -1178,6 +1414,65 @@ async function send(raw: string): Promise<void> {
     syncAudio(snapshot);
     if (!snapshot.audioRef) orchestrator.notifyTextSettled();
   } finally {
+    busy = false;
+    if (lastSnapshot) renderControls(lastSnapshot);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 电脑操作（T2）：显式前缀「操作电脑：…」/ 按钮 → 存在确认 → AgentLoop  */
+/* ------------------------------------------------------------------ */
+
+async function sendComputerTask(goal: string, displayText: string): Promise<void> {
+  if (busy) return;
+  const config = currentComputerConfig();
+  if (!config.enabled) {
+    showLocalError(new Error("电脑操作能力未启用，请在设置页开启。"));
+    return;
+  }
+  if (!computerBridge.isAvailable()) {
+    showLocalError(new Error("当前环境未连接桌面监督者，无法操作电脑。"));
+    return;
+  }
+
+  stopLveSpeech();
+  busy = true;
+  el.input.value = "";
+  renderControls(lastSnapshot ?? idleSnapshot());
+  appendUserBubble(displayText, "text");
+  currentBubble = null;
+
+  // 同步最新设置到 Rust 监督者（策略档位/只读/地址/鼠标阈值）。
+  void syncComputerSettingsToRust();
+  let heartbeat: number | undefined;
+  try {
+    // 每个任务开始前必须由用户点击「我已在电脑前，开始任务」。
+    const presence = await computerBridge.requestPresenceConfirmation();
+    if (!presence.approved) {
+      showLocalError(new Error("已取消开始任务。"));
+      return;
+    }
+    await computerBridge.startTask(goal);
+    heartbeat = window.setInterval(() => void computerBridge.heartbeat(), 5_000);
+    const snapshot = await orchestrator.submitComputerTask(goal, {
+      sessionId: orchestrator.currentSessionId(),
+      onTask: (task) => notifyTaskProgress(computerBridge, task),
+    });
+    syncAudio(snapshot);
+    if (!snapshot.audioRef) orchestrator.notifyTextSettled();
+    if (snapshot.text.trim()) {
+      history.append(orchestrator.currentSessionId(), {
+        role: "assistant",
+        text: snapshot.text,
+        emotion: snapshot.emotion,
+        hadAudio: Boolean(snapshot.audioRef),
+      });
+    }
+  } catch (error) {
+    showLocalError(error);
+  } finally {
+    if (heartbeat !== undefined) window.clearInterval(heartbeat);
+    computerBridge.finishTask();
     busy = false;
     if (lastSnapshot) renderControls(lastSnapshot);
   }
@@ -1343,6 +1638,28 @@ function idleSnapshot(): TurnSnapshot {
     actions: [],
   };
 }
+
+/** 热键语音输入：Rust 发出 voice-input-toggle → 复用现有 toggleRecording。 */
+computerBridge.onVoiceInputToggle(() => {
+  void toggleRecording();
+});
+
+async function syncComputerSettingsToRust(): Promise<void> {
+  const config = currentComputerConfig();
+  try {
+    await computerBridge.setMode(config.policyMode);
+    await computerBridge.setReadonly(config.readonly);
+    await computerBridge.setDexkitUrl(config.dexkitUrl);
+    await computerBridge.setCursorThreshold(config.cursorThresholdPx);
+  } catch {
+    // 旧版本或浏览器预览环境没有这些命令时静默；不阻断对话。
+  }
+}
+
+listenAppEvent("dounai://computer-settings", () => {
+  void syncComputerSettingsToRust();
+});
+void syncComputerSettingsToRust();
 
 /* ------------------------------------------------------------------ */
 /* 启动                                                                */
