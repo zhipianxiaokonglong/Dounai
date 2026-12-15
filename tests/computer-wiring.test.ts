@@ -10,6 +10,7 @@ import {
   type ApprovalDecision,
   type ApprovalPort,
   type ApprovalRequest,
+  type ComputerResult,
   type ComputerUsePort,
 } from "@dounai/core";
 import {
@@ -33,9 +34,9 @@ function makeModel(replies: AgentModelReply[]) {
   };
 }
 
-function makeComputer() {
-  const observe = vi.fn(async () => ({ ok: true, summary: "ok" }));
-  const act = vi.fn(async () => ({ ok: true, summary: "ok" }));
+function makeComputer(result: ComputerResult = { ok: true, summary: "ok" }) {
+  const observe = vi.fn(async () => result);
+  const act = vi.fn(async () => result);
   const cancel = vi.fn(async () => undefined);
   const port: ComputerUsePort = {
     health: vi.fn().mockResolvedValue({ ok: true }),
@@ -240,6 +241,69 @@ describe("存在确认门禁与 DexKit 不可达负路径", () => {
     );
     expect(kinds).toEqual(["start_task", "screen_share"]);
     expect(computer.observe).toHaveBeenCalledTimes(1);
+  });
+
+  it("连续 2 次工具失败即停并提示换模型/换说法", async () => {
+    const computer = makeComputer({ ok: false, code: "action_failed" });
+    const approvals: ApprovalPort = {
+      request: vi.fn(async () => ({ approved: true, decision: "once" as const })),
+    };
+    const agent = new AgentLoop(
+      {
+        model: makeModel([
+          {
+            content: "",
+            modelId: "fake",
+            toolCalls: [{ id: "c1", name: "pointer.click", arguments: '{"x":1,"y":2}' }],
+          },
+          {
+            content: "",
+            modelId: "fake",
+            toolCalls: [{ id: "c2", name: "pointer.click", arguments: '{"x":3,"y":4}' }],
+          },
+        ]),
+        computer: computer.port,
+        approvals,
+      },
+      { maxConsecutiveFailures: 2 },
+    );
+    const result = await agent.run("点一下");
+    expect(result.task.status).toBe("failed");
+    expect(result.text).toContain("换个模型");
+    expect(computer.act).toHaveBeenCalledTimes(2);
+  });
+
+  it("参数错误重试一次成功后继续完成，不触发连续失败终止", async () => {
+    const computer = makeComputer();
+    const approvals: ApprovalPort = {
+      request: vi.fn(async () => ({ approved: true, decision: "once" as const })),
+    };
+    const agent = new AgentLoop(
+      {
+        model: makeModel([
+          {
+            content: "",
+            modelId: "fake",
+            toolCalls: [{ id: "c1", name: "screen.look", arguments: "{bad json" }],
+          },
+          {
+            content: "",
+            modelId: "fake",
+            toolCalls: [{ id: "c2", name: "screen.look", arguments: "{}" }],
+          },
+          { content: "看完了", modelId: "fake", toolCalls: [] },
+        ]),
+        computer: computer.port,
+        approvals,
+      },
+      { maxConsecutiveFailures: 2 },
+    );
+    const result = await agent.run("看屏幕");
+    expect(result.task.status).toBe("done");
+    expect(result.text).toBe("看完了");
+    expect(computer.observe).toHaveBeenCalledTimes(1);
+    expect(result.task.steps[0]?.status).toBe("failed");
+    expect(result.task.steps[1]?.status).toBe("succeeded");
   });
 
   it("DexKit 不可达时返回 adapter_unreachable 错误码而不是抛异常", async () => {

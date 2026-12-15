@@ -34,6 +34,8 @@ export interface AgentLoopOptions {
   maxSteps?: number;
   /** 每个电脑任务开始前必须让用户点击「我在电脑前，开始任务」。 */
   requirePresenceConfirmation?: boolean;
+  /** 连续失败上限（默认 2）；达到即停并提示换模型/换说法，不自动切换模型。 */
+  maxConsecutiveFailures?: number;
   /**
    * 读屏并可能把屏幕内容交给云模型前，是否先要一次「屏幕分享」同意。
    * P0 使用 mock/假适配器，默认关闭；P1 真实读屏时必须打开。
@@ -106,6 +108,8 @@ export class AgentLoop {
 
   async run(goal: string, hooks: AgentRunHooks = {}): Promise<AgentRunResult> {
     const maxSteps = Math.max(1, this.options.maxSteps ?? 8);
+    const maxFailures = Math.max(1, this.options.maxConsecutiveFailures ?? 2);
+    const failureState = { count: 0 };
     const narrations: string[] = [];
     const say = (text: string): void => {
       narrations.push(text);
@@ -220,7 +224,15 @@ export class AgentLoop {
 
       for (const call of calls) {
         if (this.cancelled) return this.finishCancelled(task, emit, narrations);
-        const outcome = await this.runCall(task, call, exchange, emit, say);
+        const outcome = await this.runCall(
+          task,
+          call,
+          exchange,
+          emit,
+          say,
+          failureState,
+          maxFailures,
+        );
         if (outcome) return { task, text: outcome, narrations };
       }
     }
@@ -241,6 +253,8 @@ export class AgentLoop {
     exchange: LLMToolExchangeEntry[],
     emit: (task: ComputerTask) => void,
     say: (text: string) => void,
+    failureState: { count: number },
+    maxFailures: number,
   ): Promise<string | null> {
     const tool = semanticTool(call.name);
     if (!tool) {
@@ -280,6 +294,12 @@ export class AgentLoop {
         name: call.name,
         content: JSON.stringify({ ok: false, error: parsed.error }),
       });
+      failureState.count += 1;
+      if (failureState.count >= maxFailures) {
+        task.status = "failed";
+        emit(task);
+        return "连续两次没成功，我先停下了。可以换个模型或换种说法再试。";
+      }
       return null;
     }
 
@@ -348,6 +368,16 @@ export class AgentLoop {
       task.status = "cancelled";
       emit(task);
       return "好，我停下了。";
+    }
+    if (result.ok) {
+      failureState.count = 0;
+    } else {
+      failureState.count += 1;
+      if (failureState.count >= maxFailures) {
+        task.status = "failed";
+        emit(task);
+        return "连续两次没成功，我先停下了。可以换个模型或换种说法再试。";
+      }
     }
     return null;
   }
