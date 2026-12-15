@@ -81,6 +81,11 @@ impl AbortReason {
     }
 }
 
+/// Read-only mode blocks every control tool; observation and stop remain.
+pub fn readonly_blocks(readonly: bool, tool: &str) -> bool {
+    readonly && !matches!(tool, "screen.look" | "task.stop")
+}
+
 fn now_epoch_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -865,7 +870,7 @@ impl Supervisor {
         // Read-only mode blocks every act tool (only observe screen.look / stop).
         {
             let inner = self.lock();
-            if inner.readonly && !matches!(tool.as_str(), "screen.look" | "task.stop") {
+            if readonly_blocks(inner.readonly, &tool) {
                 drop(inner);
                 return Ok(self.deny_immediate(
                     None,
@@ -1586,6 +1591,54 @@ mod tests {
         sup.heartbeat("missing");
         sup.step_done("missing");
         assert_eq!(sup.set_cursor_threshold(-10), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn readonly_blocks_all_act_but_allows_look_and_stop() {
+        for tool in ALL_TOOLS {
+            let blocked = readonly_blocks(true, tool);
+            if tool == "screen.look" || tool == "task.stop" {
+                assert!(!blocked, "{tool} should be allowed in readonly");
+            } else {
+                assert!(blocked, "{tool} must be blocked in readonly");
+            }
+            assert!(!readonly_blocks(false, tool));
+        }
+    }
+
+    #[test]
+    fn hard_deny_audit_entry_is_blocked_with_risk_fields() {
+        let dir = std::env::temp_dir().join(format!("dounai-supervisor-audit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sup = Supervisor::new(dir.clone());
+        let out = sup.deny_immediate(
+            None,
+            "task-audit",
+            "pointer.click",
+            &json!({"x": 1, "y": 2}),
+            "收银台",
+            false,
+            "L3",
+            "property",
+            "付款页面动作硬拒",
+            "hard_deny",
+        );
+        assert!(!out.approved);
+        assert!(out.blocked);
+        let entries = sup.lock().audit.read_all().unwrap();
+        assert_eq!(entries.len(), 1);
+        let entry = &entries[0];
+        assert_eq!(entry.tool, "pointer.click");
+        assert_eq!(entry.risk_level, "L3");
+        assert_eq!(entry.risk_category, "property");
+        assert!(entry.blocked);
+        assert_eq!(entry.result, "blocked");
+        assert_eq!(entry.approval.decision, "blocked");
+        assert_eq!(entry.approval.scope, "hard_deny");
+        assert_eq!(entry.approval.source, "policy");
+        assert!(!entry.args_digest.is_empty());
+        assert_eq!(entry.task_id, "task-audit");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
