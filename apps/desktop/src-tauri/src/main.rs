@@ -118,6 +118,8 @@ fn main() {
             computer::computer_start_task,
             computer::computer_stop_task,
             computer::computer_abort,
+            computer::computer_automation_begin,
+            computer::computer_automation_end,
             computer::computer_heartbeat,
             computer::computer_step_done,
             computer::computer_set_mode,

@@ -233,6 +233,25 @@ export class ComputerBridge implements ApprovalPort {
     return { taskId: status.taskId ?? null, running: Boolean(status.running) };
   }
 
+  /** Tell the supervisor an automation tool call is in flight (pause watchers). */
+  async automationBegin(): Promise<void> {
+    if (!this.available) return;
+    try {
+      await this.invoke("computer_automation_begin");
+    } catch {
+      // Supervisor state must not block the tool call itself.
+    }
+  }
+
+  async automationEnd(): Promise<void> {
+    if (!this.available) return;
+    try {
+      await this.invoke("computer_automation_end");
+    } catch {
+      // ignore
+    }
+  }
+
   async heartbeat(taskId = this.activeTaskId): Promise<void> {
     if (!taskId || !this.available) return;
     try {
@@ -348,8 +367,15 @@ export class ComputerBridge implements ApprovalPort {
     return listenAppEvent("voice-input-toggle", () => handler());
   }
 
-  /** 任务结束后清空本地任务映射（不调用 stop，Rust 侧已结束/中止）。 */
-  finishTask(): void {
+  /** 任务正常结束后通知监督者收尾（停看门狗/写 task.end 审计）并清空本地任务映射。 */
+  async finishTask(): Promise<void> {
+    if (this.available && this.activeTaskId) {
+      try {
+        await this.invoke("computer_stop_task");
+      } catch {
+        // Best effort: Rust watchdog abort remains the fallback.
+      }
+    }
     this.activeTaskId = null;
   }
 }

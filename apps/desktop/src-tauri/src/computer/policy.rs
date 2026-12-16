@@ -547,7 +547,10 @@ pub fn classify(tool: &str, args: &Value, ctx: &PolicyContext) -> Classification
 
     let is_read_only = tool == "screen.look" || tool == "task.stop";
     let screen_text = ctx.screen_text.as_deref().unwrap_or("");
-    let screen_lower = lower(screen_text);
+    // Notepad's toolbar has a "删除线(Ctrl+Shift+X)" (strikethrough) button;
+    // that formatting label is not a delete instruction and must not raise
+    // every action on Notepad to L2.
+    let screen_lower = lower(screen_text).replace("删除线", "");
     let screen_has = |needle: &str| screen_lower.contains(&lower(needle));
 
     // 1) Forbidden zones -> hard deny (except pure stop).
@@ -1484,6 +1487,20 @@ mod tests {
         assert_eq!(c2.level, RiskLevel::L2);
         assert_eq!(c2.category, RiskCategory::FileData);
         let _ = c;
+    }
+
+    #[test]
+    fn strikethrough_toolbar_label_is_not_a_delete_keyword() {
+        let mut ctx = empty_ctx();
+        ctx.screen_text = Some("[e21] button \"删除线(Ctrl+Shift+X)\"".to_string());
+        let c = classify("keyboard.type", &json!({"text": "hello"}), &ctx);
+        assert_eq!(c.level, RiskLevel::L1);
+        assert_eq!(c.category, RiskCategory::PrivacyScreen);
+        // Real delete wording still escalates to L2.
+        ctx.screen_text = Some("请删除这个文件".to_string());
+        let c2 = classify("keyboard.type", &json!({"text": "hello"}), &ctx);
+        assert_eq!(c2.level, RiskLevel::L2);
+        assert_eq!(c2.category, RiskCategory::FileData);
     }
 
     #[test]

@@ -124,9 +124,19 @@ impl EmergencyWatcher {
 
     /// Begin monitoring a task. `initial` is the first OS sample.
     pub fn start_task(&mut self, initial: Sample) {
-        self.anchor = Some(initial.cursor);
-        self.prev = Some(initial);
-        self.last_automation_ms = initial.now_ms;
+        self.rebase(initial);
+    }
+
+    /// Forget earlier input/cursor history and treat `sample` as the new base.
+    ///
+    /// Called while the user is interacting with an approval card or while the
+    /// automation itself is driving input: those events are expected parts of
+    /// the workflow, not a human takeover. The anchor moves to the current
+    /// cursor and the takeover suppression window restarts from `now_ms`.
+    pub fn rebase(&mut self, sample: Sample) {
+        self.anchor = Some(sample.cursor);
+        self.prev = Some(sample);
+        self.last_automation_ms = sample.now_ms;
     }
 
     pub fn stop_task(&mut self) {
@@ -275,6 +285,38 @@ mod tests {
         watcher.stop_task();
         assert!(!watcher.is_active());
         assert_eq!(watcher.observe(sample(10, (1000, 1000), 1)), None);
+    }
+
+    #[test]
+    fn rebase_moves_anchor_and_ignores_approval_click_motion() {
+        let mut watcher = EmergencyWatcher::new(EmergencyConfig {
+            cursor_distance_px: 100,
+            automation_suppress_ms: 300,
+            takeover_delta_px: 10,
+            ..Default::default()
+        });
+        watcher.start_task(sample(1_000, (0, 0), 0));
+        // User moves the mouse to an approval card and clicks far away.
+        watcher.rebase(sample(2_000, (400, 400), 5));
+        // The click's own tick/cursor change is inside the suppress window.
+        assert_eq!(watcher.observe(sample(2_100, (420, 400), 6)), None);
+        // A later real pickup still triggers after the window.
+        assert_eq!(
+            watcher.observe(sample(2_500, (450, 400), 7)),
+            Some(AbortReason::UserTakeover)
+        );
+    }
+
+    #[test]
+    fn automation_motion_far_from_old_anchor_is_ignored_after_rebase() {
+        let mut watcher = EmergencyWatcher::new(EmergencyConfig {
+            cursor_distance_px: 100,
+            ..Default::default()
+        });
+        watcher.start_task(sample(1_000, (0, 0), 0));
+        // Automation moved the pointer to (900, 900); supervisor rebases.
+        watcher.rebase(sample(1_100, (900, 900), 3));
+        assert_eq!(watcher.observe(sample(1_200, (900, 900), 3)), None);
     }
 
     #[test]

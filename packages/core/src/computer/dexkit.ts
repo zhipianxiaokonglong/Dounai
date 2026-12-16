@@ -23,7 +23,8 @@ export const DEXKIT_TIMEOUTS = {
   cancel: 5_000,
 } as const;
 
-const MAX_RESULT_CHARS = 2_000_000;
+// screen.look may include a 2560x1440 PNG screenshot (base64 data URL is ~2 MB+).
+const MAX_RESULT_CHARS = 12_000_000;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

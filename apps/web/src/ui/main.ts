@@ -140,10 +140,20 @@ const computerModelPort: AgentModelPort = {
   },
 };
 
+/** 每次真实工具调用前后通知监督者暂停/恢复输入监听（自动化自身的鼠标键盘输入不算用户接手）。 */
+async function withAutomation<T>(run: () => Promise<T>): Promise<T> {
+  await computerBridge.automationBegin();
+  try {
+    return await run();
+  } finally {
+    await computerBridge.automationEnd();
+  }
+}
+
 const computerPort: ComputerUsePort = {
   health: () => dexkitPort().health(),
-  observe: (request) => dexkitPort().observe(request),
-  act: (request) => dexkitPort().act(request),
+  observe: (request) => withAutomation(() => dexkitPort().observe(request)),
+  act: (request) => withAutomation(() => dexkitPort().act(request)),
   cancel: (taskId) => dexkitPort().cancel(taskId),
 };
 
@@ -355,6 +365,8 @@ function renderApprovalCard(card: BridgeApprovalCard): void {
 computerBridge.onApprovalRequest((card) => renderApprovalCard(card));
 computerBridge.onAborted((info) => {
   clearApprovalCard();
+  // 监督者急停/接管/看门狗中止后，工具循环也必须立即停止，不能再继续触发动作。
+  void computerAgent.cancel("supervisor_abort");
   el.notice.hidden = false;
   el.notice.dataset.tone = "warn";
   el.notice.textContent = info.message || "任务已中止";
@@ -1483,7 +1495,7 @@ async function sendComputerTask(goal: string, displayText: string): Promise<void
     showLocalError(error);
   } finally {
     if (heartbeat !== undefined) window.clearInterval(heartbeat);
-    computerBridge.finishTask();
+    await computerBridge.finishTask();
     busy = false;
     if (lastSnapshot) renderControls(lastSnapshot);
   }

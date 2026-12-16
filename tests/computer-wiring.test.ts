@@ -214,6 +214,7 @@ describe("存在确认门禁与 DexKit 不可达负路径", () => {
     const decisions: ApprovalDecision[] = [
       { approved: true, decision: "once" },
       { approved: true, decision: "once" },
+      { approved: true, decision: "allow" },
     ];
     const approvals: ApprovalPort = {
       request: vi.fn(async () => decisions.shift() ?? { approved: false }),
@@ -236,11 +237,194 @@ describe("存在确认门禁与 DexKit 不可达负路径", () => {
     const result = await agent.run("看一下屏幕");
     expect(result.task.status).toBe("done");
     expect(result.text).toBe("好了");
-    const kinds = (approvals.request as ReturnType<typeof vi.fn>).mock.calls.map(
-      (call) => (call[0] as ApprovalRequest).kind,
+    const calls = (approvals.request as ReturnType<typeof vi.fn>).mock.calls.map(
+      (call) => call[0] as ApprovalRequest,
     );
-    expect(kinds).toEqual(["start_task", "screen_share"]);
+    expect(calls.map((request) => request.kind)).toEqual([
+      "start_task",
+      "screen_share",
+      "tool_scope",
+    ]);
+    // 每一步工具调用都经过审批端口（监督者据此分类、硬拒与写审计）。
+    expect(calls[2]).toMatchObject({
+      tool: "screen.look",
+      arguments: {},
+      actions: [{ tool: "screen.look", arguments: {} }],
+    });
     expect(computer.observe).toHaveBeenCalledTimes(1);
+  });
+
+  it("工具步骤被监督者拒绝时不执行动作并停在原地", async () => {
+    const computer = makeComputer();
+    const requested: ApprovalRequest[] = [];
+    const approvals: ApprovalPort = {
+      request: vi.fn(async (request: ApprovalRequest) => {
+        requested.push(request);
+        if (request.kind === "tool_scope") {
+          return {
+            approved: false,
+            decision: "deny" as const,
+            blocked: true,
+            reason: "hard_deny: 敏感目录",
+            riskLevel: "L3" as const,
+            riskCategory: "file_data" as const,
+          };
+        }
+        return { approved: true, decision: "once" as const };
+      }),
+    };
+    const agent = new AgentLoop(
+      {
+        model: makeModel([
+          {
+            content: "",
+            modelId: "fake",
+            toolCalls: [{ id: "c1", name: "pointer.click", arguments: '{"x":120,"y":240}' }],
+          },
+        ]),
+        computer: computer.port,
+        approvals,
+      },
+      { requireScreenShareApproval: false },
+    );
+    const result = await agent.run("点一下");
+    expect(result.task.status).toBe("cancelled");
+    expect(result.task.steps[0]?.status).toBe("blocked");
+    expect(result.task.steps[0]?.error).toContain("hard_deny");
+    expect(result.text).toContain("同意");
+    expect(computer.act).not.toHaveBeenCalled();
+    expect(requested[0]).toMatchObject({
+      tool: "pointer.click",
+      arguments: { x: 120, y: 240 },
+    });
+  });
+
+  it("screen.look 的截图数据不会内联回传给纯文本工具循环", async () => {
+    const computer = makeComputer({
+      ok: true,
+      summary: "看到当前窗口",
+      data: {
+        text_map: "only text",
+        screenshot: { mime: "image/png", data_url: "data:image/png;base64,AAAA", width: 2560, height: 1440 },
+      },
+    });
+    const seenExchanges: Array<{ content: string }[]> = [];
+    let round = 0;
+    const model = {
+      async plan(request: { exchange: Array<{ role: string; content?: string }> }) {
+        seenExchanges.push(
+          request.exchange
+            .filter((entry) => entry.role === "tool")
+            .map((entry) => ({ content: JSON.stringify(entry) })),
+        );
+        round += 1;
+        if (round === 1) {
+          return {
+            content: "",
+            modelId: "fake",
+            toolCalls: [{ id: "c1", name: "screen.look", arguments: "{}" }],
+          };
+        }
+        return { content: "好了", modelId: "fake", toolCalls: [] };
+      },
+    };
+    const approvals: ApprovalPort = {
+      request: vi.fn(async () => ({ approved: true, decision: "allow" as const })),
+    };
+    const agent = new AgentLoop({ model, computer: computer.port, approvals });
+    const result = await agent.run("看一下");
+    expect(result.task.status).toBe("done");
+    const secondCallTool = seenExchanges[1]?.[0]?.content ?? "";
+    expect(secondCallTool).toContain("only text");
+    expect(secondCallTool).toContain("omitted");
+    expect(secondCallTool).not.toContain("data:image");
+  });
+
+  it("screen.look 的活动窗口与文本地图会作为后续步骤的审批上下文", async () => {
+    const computer = makeComputer({
+      ok: true,
+      data: {
+        text_map: "Window: 确认支付",
+        active_window: { title: "收银台 - 浏览器", app: "chrome.exe" },
+      },
+    });
+    const requests: ApprovalRequest[] = [];
+    const approvals: ApprovalPort = {
+      request: vi.fn(async (request: ApprovalRequest) => {
+        requests.push(request);
+        return { approved: true, decision: "once" as const };
+      }),
+    };
+    const agent = new AgentLoop(
+      {
+        model: makeModel([
+          {
+            content: "",
+            modelId: "fake",
+            toolCalls: [{ id: "c1", name: "screen.look", arguments: "{}" }],
+          },
+          {
+            content: "",
+            modelId: "fake",
+            toolCalls: [{ id: "c2", name: "pointer.click", arguments: '{"x":1,"y":2}' }],
+          },
+          { content: "好了", modelId: "fake", toolCalls: [] },
+        ]),
+        computer: computer.port,
+        approvals,
+      },
+      { requireScreenShareApproval: false },
+    );
+    const result = await agent.run("读一下");
+    expect(result.task.status).toBe("done");
+    expect(requests).toHaveLength(2);
+    expect(requests[0]?.context).toBeUndefined();
+    expect(requests[1]?.tool).toBe("pointer.click");
+    expect(requests[1]?.context).toMatchObject({
+      screenText: "Window: 确认支付",
+      activeTitle: "收银台 - 浏览器",
+      activeApp: "chrome.exe",
+    });
+  });
+
+  it("忽略 Dounai 自身面板的观察结果，不把自身按钮文字当作目标屏幕内容", async () => {
+    const replies = [
+      { content: "", modelId: "fake", toolCalls: [{ id: "c1", name: "screen.look", arguments: "{}" }] },
+      { content: "", modelId: "fake", toolCalls: [{ id: "c2", name: "screen.look", arguments: "{}" }] },
+      { content: "", modelId: "fake", toolCalls: [{ id: "c3", name: "pointer.click", arguments: '{"x":1,"y":2}' }] },
+      { content: "好了", modelId: "fake", toolCalls: [] },
+    ];
+    let index = 0;
+    const model = { async plan() { return replies[Math.min(index++, replies.length - 1)]!; } };
+    const results: ComputerResult[] = [
+      { ok: true, data: { text_map: "Notepad content", active_window: { title: "笔记 - Notepad", app: "" } } },
+      { ok: true, data: { text_map: "[button] 发送 [button] 发送图片", active_window: { title: "Dounai", app: "" } } },
+      { ok: true },
+    ];
+    const observe = vi.fn(async () => results.shift() ?? { ok: true });
+    const act = vi.fn(async () => ({ ok: true }));
+    const port: ComputerUsePort = {
+      health: vi.fn().mockResolvedValue({ ok: true }),
+      observe,
+      act,
+      cancel: vi.fn(async () => undefined),
+    };
+    const requests: ApprovalRequest[] = [];
+    const approvals: ApprovalPort = {
+      request: vi.fn(async (request: ApprovalRequest) => {
+        requests.push(request);
+        return { approved: true, decision: "allow" as const };
+      }),
+    };
+    const agent = new AgentLoop({ model, computer: port, approvals }, { requireScreenShareApproval: false });
+    const result = await agent.run("读屏");
+    expect(result.task.status).toBe("done");
+    const clickReq = requests.find((r) => r.tool === "pointer.click");
+    expect(clickReq?.context).toMatchObject({
+      screenText: "Notepad content",
+      activeTitle: "笔记 - Notepad",
+    });
+    expect(JSON.stringify(clickReq?.context)).not.toContain("发送");
   });
 
   it("连续 2 次工具失败即停并提示换模型/换说法", async () => {

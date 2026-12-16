@@ -256,6 +256,10 @@ struct Inner {
     audit_warning: Option<String>,
     watchdog_config: WatchdogConfig,
     emergency_config: EmergencyConfig,
+    /// Non-zero while the WebView is running an automation tool call (DexKit).
+    /// The automation's own mouse/keyboard input must not look like a human
+    /// takeover or a mouse-away.
+    automation_depth: u32,
 }
 
 #[derive(Clone)]
@@ -291,6 +295,7 @@ impl Supervisor {
             audit_warning: None,
             watchdog_config,
             emergency_config,
+            automation_depth: 0,
         };
         Self {
             inner: Arc::new(Mutex::new(inner)),
@@ -389,6 +394,65 @@ impl Supervisor {
         px.max(0)
     }
 
+    /// Normal task completion from the WebView: stop watchdog/monitors and
+    /// record a `task.end` audit entry. No-op when no task is running.
+    pub fn finish_task(&self) {
+        let mut inner = self.lock();
+        let was_running = inner.task.running;
+        let task_id = inner.task.task_id.clone().unwrap_or_default();
+        inner.task.running = false;
+        inner.automation_depth = 0;
+        inner.watcher.stop_task();
+        inner.watchdog.stop();
+        inner.cache.clear_task(&task_id);
+        if was_running {
+            let now = now_epoch_secs();
+            let _ = inner.audit.rotate(now);
+            Self::append_audit(
+                &mut inner,
+                AuditEntry::new(
+                    now,
+                    &task_id,
+                    "task.end",
+                    "",
+                    "",
+                    "L0",
+                    "privacy_screen",
+                    "completed",
+                    false,
+                    ApprovalAudit {
+                        decision: "done".to_string(),
+                        scope: "task".to_string(),
+                        source: "orchestrator".to_string(),
+                    },
+                ),
+            );
+        }
+    }
+
+    /// WebView is about to run an automation tool call (DexKit). While any
+    /// call is in flight the mouse/keyboard watchers are paused and rebased
+    /// because the automation itself moves the pointer and injects input.
+    pub fn automation_begin(&self) {
+        let mut inner = self.lock();
+        if inner.task.running {
+            inner.automation_depth = inner.automation_depth.saturating_add(1);
+            if let Some(sample) = win::sample_now() {
+                inner.watcher.rebase(sample);
+            }
+        }
+    }
+
+    pub fn automation_end(&self) {
+        let mut inner = self.lock();
+        inner.automation_depth = inner.automation_depth.saturating_sub(1);
+        if inner.automation_depth == 0 {
+            if let Some(sample) = win::sample_now() {
+                inner.watcher.rebase(sample);
+            }
+        }
+    }
+
     pub fn heartbeat(&self, task_id: &str) {
         let mut inner = self.lock();
         if inner.task.task_id.as_deref() == Some(task_id) {
@@ -428,6 +492,7 @@ impl Supervisor {
         inner.next_id = inner.next_id.saturating_add(1);
         inner.task.task_id = Some(task_id.clone());
         inner.task.running = true;
+        inner.automation_depth = 0;
         inner.cache.clear_task(&task_id);
         inner.watchdog.start(&task_id, now_tick);
         if let Some(sample) = initial {
@@ -487,6 +552,7 @@ impl Supervisor {
             let was_running = inner.task.running;
             let url = inner.dexkit_url.clone();
             inner.task.running = false;
+            inner.automation_depth = 0;
             inner.watcher.stop_task();
             inner.watchdog.stop();
             if let Some(tid) = task_id.as_deref() {
@@ -644,6 +710,11 @@ impl Supervisor {
             .pending
             .remove(id)
             .ok_or_else(|| format!("审批请求不存在：{id}"))?;
+        // The click on the approval card is expected user input, not a
+        // takeover. Rebase so it cannot abort the task right after approval.
+        if let Some(sample) = win::sample_now() {
+            inner.watcher.rebase(sample);
+        }
         let now_ms = now_epoch_ms();
         let level_str = pending
             .classification
@@ -892,7 +963,11 @@ impl Supervisor {
         let watchdog_abort = {
             let mut inner = self.lock();
             if inner.task.running && inner.task.task_id.as_deref() == Some(task_id.as_str()) {
-                inner.watcher.note_automation(now_epoch_ms(), win::cursor_pos().unwrap_or((0, 0)));
+                // Do not re-anchor the mouse-away watcher to whatever the cursor
+                // happens to be at approval time: a user moving the mouse just
+                // before a step would otherwise be adopted as the new anchor and
+                // escape detection. The WebView's automation_begin/end calls
+                // rebase the watcher around the actual DexKit action instead.
                 inner.watchdog.note_step(now_tick, payload.step_tokens.unwrap_or(0))
             } else {
                 None
@@ -985,7 +1060,7 @@ impl Supervisor {
                 buttons,
                 remember_app_minutes,
             } => {
-                let (id, rx) = {
+                let (id, rx, card) = {
                     let mut inner = self.lock();
                     let id = Self::next_card_id(&mut inner);
                     let card_kind = if l3_confirm {
@@ -1044,20 +1119,23 @@ impl Supervisor {
                             sender: tx,
                         },
                     );
-                    let _ = app.emit("dounai://computer-approval-request", &card);
-                    // For hidden/unavailable WebView, try a native dialog. For
-                    // visible windows, WebView card is the primary channel.
-                    let visible = app
-                        .get_webview_window("main")
-                        .map(|w| w.is_visible().unwrap_or(false))
-                        .unwrap_or(false);
-                    if !visible && !payload.prefer_webview {
-                        if let Some(native_decision) = try_native_card(&card) {
-                            return Self::resolve_pending_locked(&mut inner, &id, native_decision);
-                        }
-                    }
-                    (id, rx)
+                    (id, rx, card)
                 };
+                // Emit only after releasing the supervisor lock: app.emit can
+                // dispatch onto the main thread, which may be waiting for this
+                // lock in a synchronous Tauri command (intermittent deadlock).
+                let _ = app.emit("dounai://computer-approval-request", &card);
+                // For hidden/unavailable WebView, try a native dialog. For
+                // visible windows, WebView card is the primary channel.
+                let visible = app
+                    .get_webview_window("main")
+                    .map(|w| w.is_visible().unwrap_or(false))
+                    .unwrap_or(false);
+                if !visible && !payload.prefer_webview {
+                    if let Some(native_decision) = try_native_card(&card) {
+                        return self.resolve_approval(&id, native_decision);
+                    }
+                }
                 self.wait_for_decision(&id, rx)
             }
         }
@@ -1078,7 +1156,7 @@ impl Supervisor {
         requires_ack: bool,
         remember_minutes: u32,
     ) -> Result<ApprovalDecisionOut, String> {
-        let (id, rx) = {
+        let (id, rx, card) = {
             let mut inner = self.lock();
             let id = Self::next_card_id(&mut inner);
             let card = ApprovalCard {
@@ -1118,18 +1196,18 @@ impl Supervisor {
                     sender: tx,
                 },
             );
-            let _ = app.emit("dounai://computer-approval-request", &card);
-            let visible = app
-                .get_webview_window("main")
-                .map(|w| w.is_visible().unwrap_or(false))
-                .unwrap_or(false);
-            if !visible && !payload.prefer_webview {
-                if let Some(native_decision) = try_native_card(&card) {
-                    return Self::resolve_pending_locked(&mut inner, &id, native_decision);
-                }
-            }
-            (id, rx)
+            (id, rx, card)
         };
+        let _ = app.emit("dounai://computer-approval-request", &card);
+        let visible = app
+            .get_webview_window("main")
+            .map(|w| w.is_visible().unwrap_or(false))
+            .unwrap_or(false);
+        if !visible && !payload.prefer_webview {
+            if let Some(native_decision) = try_native_card(&card) {
+                return self.resolve_approval(&id, native_decision);
+            }
+        }
         self.wait_for_decision(&id, rx)
     }
 
@@ -1143,6 +1221,9 @@ impl Supervisor {
             Err(mpsc::RecvTimeoutError::Timeout) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                 let mut inner = self.lock();
                 if let Some(pending) = inner.pending.remove(id) {
+                    if let Some(sample) = win::sample_now() {
+                        inner.watcher.rebase(sample);
+                    }
                     let level = pending
                         .classification
                         .as_ref()
@@ -1311,15 +1392,7 @@ pub fn computer_start_task<R: Runtime>(
 
 #[tauri::command]
 pub fn computer_stop_task(state: State<'_, Supervisor>) -> Result<(), String> {
-    let status = state.status();
-    let task_id = status.task_id.clone().unwrap_or_default();
-    {
-        let mut inner = state.lock();
-        inner.task.running = false;
-        inner.watcher.stop_task();
-        inner.watchdog.stop();
-        inner.cache.clear_task(&task_id);
-    }
+    state.finish_task();
     Ok(())
 }
 
@@ -1332,6 +1405,16 @@ pub async fn computer_abort<R: Runtime>(
     let source = reason.unwrap_or_else(|| "user".to_string());
     state.abort(&app, AbortReason::UserCancel, &source);
     Ok(())
+}
+
+#[tauri::command]
+pub fn computer_automation_begin(state: State<'_, Supervisor>) {
+    state.automation_begin();
+}
+
+#[tauri::command]
+pub fn computer_automation_end(state: State<'_, Supervisor>) {
+    state.automation_end();
 }
 
 #[tauri::command]
@@ -1506,14 +1589,18 @@ fn start_monitor<R: Runtime>(app: AppHandle<R>) {
             if !inner.task.running {
                 (false, None)
             } else {
-                // Watchdog checks (total/step/heartbeat).
+                // Watchdog checks (total/step/heartbeat) stay active even
+                // while an approval card is open or automation is driving.
                 let tick = win::tick_count_ms();
                 let mut reason = inner.watchdog.check(tick);
-                if reason.is_none() {
-                    if let Some(sample) = win::sample_now() {
-                        let now_ms = sample.now_ms;
+                let paused = inner.automation_depth > 0 || !inner.pending.is_empty();
+                if let Some(sample) = win::sample_now() {
+                    if paused {
+                        // Approval-card clicks and the automation's own
+                        // mouse/keyboard input are expected, not a takeover.
+                        inner.watcher.rebase(sample);
+                    } else if reason.is_none() {
                         reason = inner.watcher.observe(sample);
-                        let _ = now_ms;
                     }
                 }
                 (true, reason)
@@ -1568,6 +1655,25 @@ mod tests {
         let status = sup.start_task("帮我点一下", true).unwrap();
         assert!(status.running);
         assert!(status.task_id.unwrap().starts_with("task-"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finish_task_stops_monitoring_and_audits_task_end_once() {
+        let dir = std::env::temp_dir().join(format!("dounai-finish-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sup = Supervisor::new(dir.clone());
+        let status = sup.start_task("读窗口", true).unwrap();
+        let task_id = status.task_id.unwrap();
+        sup.finish_task();
+        assert!(!sup.status().running);
+        sup.finish_task(); // idempotent: no duplicate task.end
+        let entries = sup.lock().audit.read_all().unwrap();
+        let ends: Vec<_> = entries.iter().filter(|e| e.tool == "task.end").collect();
+        assert_eq!(ends.len(), 1);
+        assert_eq!(ends[0].task_id, task_id);
+        assert_eq!(ends[0].result, "completed");
+        assert_eq!(ends[0].approval.source, "orchestrator");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -17,6 +17,8 @@ import {
   type AgentRunResult,
   type ApprovalDecision,
   type ApprovalPort,
+  type ApprovalRequest,
+  type ComputerResult,
   type ComputerStep,
   type ComputerTask,
   type ComputerUsePort,
@@ -74,6 +76,25 @@ function cloneTask(task: ComputerTask): ComputerTask {
   return { ...task, steps: task.steps.map((step) => ({ ...step })) };
 }
 
+/** Tool results go back to a text-only tool loop; never inline a PNG data URL. */
+function compactResultForModel(result: ComputerResult): ComputerResult {
+  if (typeof result.data !== "object" || result.data === null || Array.isArray(result.data)) {
+    return result;
+  }
+  const data = result.data as Record<string, unknown>;
+  if (!("screenshot" in data)) return result;
+  return {
+    ...result,
+    data: {
+      ...data,
+      screenshot: {
+        omitted: true,
+        note: "screenshot is not attached in the text tool loop; use the text_map",
+      },
+    },
+  };
+}
+
 function approvalSummary(tool: SemanticToolName, args: Record<string, unknown>): string {
   if (tool === "app.launch" && typeof args.target === "string") {
     return `允许我打开「${args.target}」吗？`;
@@ -85,6 +106,8 @@ export class AgentLoop {
   private cancelled = false;
   private activeTask: ComputerTask | null = null;
   private readonly now: () => number;
+  /** Latest observed screen/foreground context sent with policy requests. */
+  private screenContext: NonNullable<ApprovalRequest["context"]> = {};
 
   constructor(
     private readonly deps: AgentLoopDeps,
@@ -127,6 +150,7 @@ export class AgentLoop {
     };
 
     this.cancelled = false;
+    this.screenContext = {};
     const task: ComputerTask = {
       id: createTaskId(),
       goal: goal.trim(),
@@ -303,35 +327,41 @@ export class AgentLoop {
       return null;
     }
 
-    if (tool.requiresApproval) {
-      task.status = "awaiting_approval";
+    // Every step goes through the approval port so the supervisor can
+    // classify it, enforce hard-deny rules, ask on L2/L3, and write audit.
+    // L0/L1 steps are normally returned as allowed without showing a card.
+    task.status = "awaiting_approval";
+    emit(task);
+    if (tool.requiresApproval) say("这一步需要你点允许");
+    let decision: ApprovalDecision;
+    try {
+      decision = await this.deps.approvals.request({
+        taskId: task.id,
+        kind: tool.risk === "destructive" ? "destructive" : "tool_scope",
+        summary: approvalSummary(tool.name, args),
+        actions: [{ tool: tool.name, arguments: args }],
+        tool: tool.name,
+        arguments: args,
+        ...(Object.keys(this.screenContext).length > 0
+          ? { context: { ...this.screenContext } }
+          : {}),
+      });
+    } catch {
+      decision = { approved: false, reason: "approval_unavailable" };
+    }
+    if (!decision.approved) {
+      step.status = "blocked";
+      step.error = decision.reason ?? "denied_by_user";
+      step.finishedAt = this.now();
+      task.status = "cancelled";
       emit(task);
-      say("这一步需要你点允许");
-      let decision: ApprovalDecision;
-      try {
-        decision = await this.deps.approvals.request({
-          taskId: task.id,
-          kind: tool.risk === "destructive" ? "destructive" : "tool_scope",
-          summary: approvalSummary(tool.name, args),
-          actions: [{ tool: tool.name, arguments: args }],
-        });
-      } catch {
-        decision = { approved: false, reason: "approval_unavailable" };
-      }
-      if (!decision.approved) {
-        step.status = "blocked";
-        step.error = decision.reason ?? "denied_by_user";
-        step.finishedAt = this.now();
-        task.status = "cancelled";
-        emit(task);
-        exchange.push({
-          role: "tool",
-          tool_call_id: call.id,
-          name: call.name,
-          content: JSON.stringify({ ok: false, error: step.error }),
-        });
-        return "这一步需要你同意才能继续，我先停下了。";
-      }
+      exchange.push({
+        role: "tool",
+        tool_call_id: call.id,
+        name: call.name,
+        content: JSON.stringify({ ok: false, error: step.error }),
+      });
+      return "这一步需要你同意才能继续，我先停下了。";
     }
 
     task.status = "acting";
@@ -350,6 +380,10 @@ export class AgentLoop {
     }
     if (this.cancelled) return null;
 
+    if (result.ok && tool.name === "screen.look") {
+      this.recordObservation(result.data);
+    }
+
     step.status = result.ok ? "succeeded" : "failed";
     step.summary = result.summary ?? (result.ok ? "ok" : result.code ?? "failed");
     if (!result.ok) step.error = result.code ?? result.error ?? "failed";
@@ -361,7 +395,7 @@ export class AgentLoop {
       role: "tool",
       tool_call_id: call.id,
       name: call.name,
-      content: JSON.stringify(result),
+      content: JSON.stringify(compactResultForModel(result)),
     });
 
     if (tool.name === "task.stop") {
@@ -380,6 +414,31 @@ export class AgentLoop {
       }
     }
     return null;
+  }
+
+  /** Remember active-window / screen text from screen.look for policy checks. */
+  private recordObservation(data: unknown): void {
+    if (typeof data !== "object" || data === null) return;
+    const record = data as Record<string, unknown>;
+    const active = record.active_window;
+    let app = "";
+    let title = "";
+    if (typeof active === "object" && active !== null) {
+      const info = active as Record<string, unknown>;
+      if (typeof info.app === "string") app = info.app.trim();
+      if (typeof info.title === "string") title = info.title.trim();
+    }
+    // The Dounai panel itself is focused right after the user clicks an
+    // approval card. Its own UI text (e.g. the "发送" button) must not be
+    // treated as target-app screen content or overwrite the real context.
+    if (title === "Dounai" || app.toLowerCase() === "dounai") return;
+    const next: NonNullable<ApprovalRequest["context"]> = { ...this.screenContext };
+    if (typeof record.text_map === "string") {
+      next.screenText = record.text_map.slice(0, 16_000);
+    }
+    if (app) next.activeApp = app;
+    if (title) next.activeTitle = title;
+    this.screenContext = next;
   }
 
   private finishCancelled(
