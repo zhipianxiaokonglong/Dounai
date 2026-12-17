@@ -11,6 +11,7 @@
  */
 
 import type { Endpoints } from "@dounai/core";
+import { invokeApp } from "./bridge.js";
 import { transportMode } from "./transport.js";
 
 export type Runtime = "tauri" | "dev-proxy" | "static";
@@ -59,4 +60,33 @@ export function resolveEndpoints(overrides?: Partial<Endpoints>): Endpoints {
     if (typeof value === "string" && value.trim().length > 0) merged[key] = value.trim();
   }
   return merged;
+}
+
+/** 启动器写出的端点清单。缺项不覆盖本地值；非 Tauri 环境直接返回空。 */
+export interface LauncherEndpoints {
+  endpoints: Partial<Endpoints>;
+  dexkitUrl: string | null;
+}
+
+export async function loadLauncherEndpoints(): Promise<LauncherEndpoints> {
+  const empty: LauncherEndpoints = { endpoints: {}, dexkitUrl: null };
+  if (detectRuntime() !== "tauri") return empty;
+  let doc: { endpoints: Record<string, string> } | null = null;
+  try {
+    doc = await invokeApp<{ endpoints: Record<string, string> } | null>("get_runtime_endpoints");
+  } catch {
+    // 老版启动器没有这条命令；保持本地端点，不让升级前的配置失效。
+    return empty;
+  }
+  if (!doc) return empty;
+  const endpoints: Partial<Endpoints> = {};
+  for (const key of ["input", "llm", "output"] as const) {
+    const value = doc.endpoints[key];
+    if (typeof value === "string" && value.trim()) endpoints[key] = value.trim();
+  }
+  const dexkit = doc.endpoints.dexkit;
+  return {
+    endpoints,
+    dexkitUrl: typeof dexkit === "string" && dexkit.trim() ? dexkit.trim() : null,
+  };
 }

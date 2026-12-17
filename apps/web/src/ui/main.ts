@@ -53,7 +53,7 @@ import {
   spoolTtsAudio,
 } from "./bridge.js";
 import { chooseAudioRoute } from "./audio-route.js";
-import { detectRuntime, resolveEndpoints } from "./runtime.js";
+import { detectRuntime, loadLauncherEndpoints, resolveEndpoints } from "./runtime.js";
 
 registerAvatar("logo", () => new LogoAvatarRenderer());
 
@@ -98,6 +98,26 @@ function must<T extends HTMLElement>(id: string): T {
 
 const settings = loadSettings();
 const runtime = detectRuntime();
+
+// auto 模式下用启动器写出的端点清单覆盖本地默认值。用户在设置页手改过端点后
+// endpointMode 变 manual，这里不再覆盖，避免悄悄改掉显式选择。清单缺的项保留原值。
+if (settings.endpointMode !== "manual") {
+  const launcher = await loadLauncherEndpoints();
+  const merged = { ...settings.endpoints, ...launcher.endpoints };
+  const changed =
+    merged.input !== settings.endpoints.input ||
+    merged.llm !== settings.endpoints.llm ||
+    merged.output !== settings.endpoints.output;
+  if (changed) {
+    settings.endpoints = merged;
+    saveSettings(settings);
+  }
+  if (launcher.dexkitUrl && launcher.dexkitUrl !== settings.computer.dexkitUrl) {
+    settings.computer = { ...settings.computer, dexkitUrl: launcher.dexkitUrl };
+    saveSettings(settings);
+  }
+}
+
 const endpoints = resolveEndpoints(settings.endpoints);
 const media = createMediaResolver(endpoints);
 
@@ -545,9 +565,9 @@ function renderWelcomeHint(health: TurnSnapshot["health"]): void {
   lines.push(`未连接：${missing.join("、")}`);
   lines.push("");
   lines.push("请在对应仓库启动服务后重试：");
-  if (!health.input) lines.push("  · 输入层  :8101  dounai-input serve");
-  if (!health.llm) lines.push("  · 模型层  :8102  python -m omninexus");
-  if (!health.output) lines.push("  · 语音层  :8103  python -m emotional_tts serve");
+  if (!health.input) lines.push(`  · 输入层  ${endpoints.input}  dounai-input serve`);
+  if (!health.llm) lines.push(`  · 模型层  ${endpoints.llm}  python -m omninexus`);
+  if (!health.output) lines.push(`  · 语音层  ${endpoints.output}  python -m emotional_tts serve`);
   lines.push("");
   lines.push("模型没配好也会导致这里显示未连接，");
   lines.push("详见 docs/model-setup.md（如何设置模型）。");

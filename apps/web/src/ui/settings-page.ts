@@ -12,6 +12,7 @@ import { loadSettings, saveSettings, normalizeComputerSettings } from "./setting
 import { emitAppEvent, invokeApp, openModuleAdmin } from "./bridge.js";
 import { ComputerBridge, type HotkeyItemData } from "./computer-bridge.js";
 import { createHttpClient } from "./transport.js";
+import { loadLauncherEndpoints } from "./runtime.js";
 import {
   AVATAR_DRIVERS,
   getAvatarDriver,
@@ -59,6 +60,15 @@ const el = {
 };
 
 const settings = loadSettings();
+// 与悬浮窗共用一份 localStorage；设置页可能先于悬浮窗打开，故这里也应用一次清单。
+if (settings.endpointMode !== "manual") {
+  const launcher = await loadLauncherEndpoints();
+  settings.endpoints = { ...settings.endpoints, ...launcher.endpoints };
+  if (launcher.dexkitUrl) {
+    settings.computer = { ...settings.computer, dexkitUrl: launcher.dexkitUrl };
+  }
+  saveSettings(settings);
+}
 const http = createHttpClient();
 const input = new InputAdapter(settings.endpoints.input, http);
 const llm = new LLMAdapter(settings.endpoints.llm, http);

@@ -21,6 +21,11 @@ export interface DounaiSettings {
     llm: string;
     output: string;
   };
+  /**
+   * 端点来源：auto 时启动时用启动器清单覆盖，manual 时保留用户手填值。
+   * 用户在设置页改动任一端点即切到 manual，避免自动值覆盖显式选择。
+   */
+  endpointMode: "auto" | "manual";
   /** 形象渲染器 id；见 src/avatar/types.ts */
   avatarRenderer: string;
   /** 形象输出适配器 id：内置 logo / Live2DViewerEX / 未来第三方 */
@@ -121,6 +126,7 @@ export const DEFAULT_SETTINGS: DounaiSettings = {
     llm: "http://127.0.0.1:8102",
     output: "http://127.0.0.1:8103",
   },
+  endpointMode: "auto",
   avatarRenderer: "logo",
   avatarDriver: "logo",
   driverConfigs: {

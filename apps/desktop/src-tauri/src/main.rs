@@ -108,6 +108,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             set_panel_visible,
             get_settings,
+            get_runtime_endpoints,
             set_do_not_disturb,
             set_always_on_top,
             hide_window,
@@ -763,6 +764,48 @@ fn set_panel_visible<R: Runtime>(app: AppHandle<R>, visible: bool) -> Result<(),
     window
         .set_size(tauri::LogicalSize::new(WIN_W, height))
         .map_err(|e| e.to_string())
+}
+
+/// 启动器注入的运行时端点清单。文件不存在时返回 Ok(None)，前端保留自身设置。
+///
+/// 只接受 http + 回环地址，避免设置页被诱导连到远端地址；清单由启动器独占写，
+/// Dounai 只读。路径必须来自环境变量，不让前端传路径，防止任意文件读取。
+#[derive(serde::Deserialize, serde::Serialize)]
+struct RuntimeEndpoints {
+    schema_version: u8,
+    generated_at: String,
+    endpoints: std::collections::BTreeMap<String, String>,
+}
+
+#[tauri::command]
+fn get_runtime_endpoints() -> Result<Option<RuntimeEndpoints>, String> {
+    let raw = match std::env::var("DOUNAI_ENDPOINTS_FILE") {
+        Ok(value) => value,
+        Err(_) => return Ok(None),
+    };
+    let path = std::path::PathBuf::from(raw);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(value) => value,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("读取端点清单失败：{error}")),
+    };
+    let doc: RuntimeEndpoints =
+        serde_json::from_str(&text).map_err(|e| format!("端点清单不是合法 JSON：{e}"))?;
+    if doc.schema_version != 1 {
+        return Err(format!("端点清单版本不支持：{}", doc.schema_version));
+    }
+    for (key, url) in &doc.endpoints {
+        if !matches!(key.as_str(), "input" | "llm" | "output" | "dexkit") {
+            return Err(format!("端点清单含未知键：{key}"));
+        }
+        let rest = url.strip_prefix("http://").ok_or("端点只接受 http")?;
+        let authority = rest.split('/').next().unwrap_or(rest);
+        let host = authority.split(':').next().unwrap_or(authority);
+        if !matches!(host, "127.0.0.1" | "localhost" | "[::1]") {
+            return Err(format!("端点 {key} 不是回环地址"));
+        }
+    }
+    Ok(Some(doc))
 }
 
 #[derive(serde::Serialize)]
