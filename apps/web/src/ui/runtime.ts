@@ -45,6 +45,11 @@ export function detectRuntime(): Runtime {
   return isDev ? "dev-proxy" : "static";
 }
 
+/** 启动器清单里的服务根地址带尾斜杠；适配器会自己拼路径，必须去掉。 */
+function trimBase(value: string): string {
+  return value.trim().replace(/\/+$/, "");
+}
+
 export function resolveEndpoints(overrides?: Partial<Endpoints>): Endpoints {
   const runtime = detectRuntime();
 
@@ -57,7 +62,7 @@ export function resolveEndpoints(overrides?: Partial<Endpoints>): Endpoints {
   const merged = { ...LOOPBACK };
   for (const key of ["input", "llm", "output"] as const) {
     const value = overrides?.[key];
-    if (typeof value === "string" && value.trim().length > 0) merged[key] = value.trim();
+    if (typeof value === "string" && value.trim().length > 0) merged[key] = trimBase(value);
   }
   return merged;
 }
@@ -82,11 +87,11 @@ export async function loadLauncherEndpoints(): Promise<LauncherEndpoints> {
   const endpoints: Partial<Endpoints> = {};
   for (const key of ["input", "llm", "output"] as const) {
     const value = doc.endpoints[key];
-    if (typeof value === "string" && value.trim()) endpoints[key] = value.trim();
+    if (typeof value === "string" && value.trim()) endpoints[key] = trimBase(value);
   }
   const dexkit = doc.endpoints.dexkit;
   return {
     endpoints,
-    dexkitUrl: typeof dexkit === "string" && dexkit.trim() ? dexkit.trim() : null,
+    dexkitUrl: typeof dexkit === "string" && dexkit.trim() ? trimBase(dexkit) : null,
   };
 }

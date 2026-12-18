@@ -94,10 +94,19 @@ describe("启动器端点清单消费", () => {
     const { loadLauncherEndpoints } = await import("../apps/web/src/ui/runtime.js");
     const result = await loadLauncherEndpoints();
     expect(result.endpoints).toEqual({
-      input: "http://127.0.0.1:8101/",
-      llm: "http://127.0.0.1:18102/",
+      input: "http://127.0.0.1:8101",
+      llm: "http://127.0.0.1:18102",
     });
-    expect(result.dexkitUrl).toBe("http://127.0.0.1:18101/");
+    expect(result.dexkitUrl).toBe("http://127.0.0.1:18101");
+  });
+
+  it("清单尾斜杠被去掉，避免适配器拼出双斜杠", async () => {
+    g.__TAURI__ = { core: { invoke: vi.fn(async () => null) } };
+    vi.resetModules();
+    const { resolveEndpoints } = await import("../apps/web/src/ui/runtime.js");
+    expect(resolveEndpoints({ input: "http://127.0.0.1:8101/" }).input).toBe(
+      "http://127.0.0.1:8101",
+    );
   });
 
   it("默认端点仍是三组回环地址", () => {
