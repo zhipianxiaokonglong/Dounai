@@ -121,11 +121,16 @@ function contractMajorOk(raw: unknown, expected: number): boolean {
   return !Number.isFinite(major) || major === expected;
 }
 
+/** 基址规范化：去掉尾部斜杠，拼路径时不产生 `//healthz` 这类 404。 */
+function trimBase(base: string): string {
+  return base.replace(/\/+$/, "");
+}
+
 /** 把相对 audio_ref 拼成可播放的绝对地址。 */
 export function resolveAudioUrl(outputBase: string, audioRef: string | null): string | null {
   if (!audioRef) return null;
   if (/^https?:\/\//i.test(audioRef)) return audioRef;
-  const base = outputBase.replace(/\/+$/, "");
+  const base = trimBase(outputBase);
   const path = audioRef.startsWith("/") ? audioRef : `/${audioRef}`;
   return `${base}${path}`;
 }
@@ -165,10 +170,11 @@ export interface SubmitTextResult {
 const defaultHttpClient = createFetchHttpClient();
 
 export class InputAdapter {
-  constructor(
-    private readonly base: string,
-    private readonly http: HttpClient = defaultHttpClient,
-  ) {}
+  private readonly base: string;
+
+  constructor(base: string, private readonly http: HttpClient = defaultHttpClient) {
+    this.base = trimBase(base);
+  }
 
   async probe(): Promise<boolean> {
     try {
@@ -343,10 +349,11 @@ export interface TurnRequest {
 /** 提示词配置（模型层 `/v1/prompts/profiles` 的返回项）。 */
 
 export class LLMAdapter {
-  constructor(
-    private readonly base: string,
-    private readonly http: HttpClient = defaultHttpClient,
-  ) {}
+  private readonly base: string;
+
+  constructor(base: string, private readonly http: HttpClient = defaultHttpClient) {
+    this.base = trimBase(base);
+  }
 
   async probe(): Promise<boolean> {
     try {
@@ -632,10 +639,11 @@ export interface SynthesisRequest {
 }
 
 export class OutputAdapter {
-  constructor(
-    private readonly base: string,
-    private readonly http: HttpClient = defaultHttpClient,
-  ) {}
+  private readonly base: string;
+
+  constructor(base: string, private readonly http: HttpClient = defaultHttpClient) {
+    this.base = trimBase(base);
+  }
 
   async probe(): Promise<boolean> {
     try {

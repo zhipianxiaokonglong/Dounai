@@ -248,6 +248,43 @@ describe("resolveAudioUrl", () => {
   });
 });
 
+describe("上游适配器基址规范化", () => {
+  function recordingHttp() {
+    const urls: string[] = [];
+    const http = {
+      async request(req: { url: string }) {
+        urls.push(req.url);
+        return { status: 200, body: "{}", headers: {}, elapsedMs: 0 };
+      },
+      async requestStream() {
+        /* 本组只验证探针 URL */
+      },
+    };
+    return { urls, http };
+  }
+
+  it("InputAdapter 对带尾斜杠基址只拼单斜杠 /healthz", async () => {
+    const { urls, http } = recordingHttp();
+    const { InputAdapter } = await import("../packages/core/src/upstream/adapters.js");
+    expect(await new InputAdapter("http://127.0.0.1:8101/", http as never).probe()).toBe(true);
+    expect(urls).toEqual(["http://127.0.0.1:8101/healthz"]);
+  });
+
+  it("LLMAdapter 对带尾斜杠基址只拼单斜杠 /v1/healthz", async () => {
+    const { urls, http } = recordingHttp();
+    const { LLMAdapter } = await import("../packages/core/src/upstream/adapters.js");
+    expect(await new LLMAdapter("http://127.0.0.1:8102/", http as never).probe()).toBe(true);
+    expect(urls).toEqual(["http://127.0.0.1:8102/v1/healthz"]);
+  });
+
+  it("OutputAdapter 对带尾斜杠基址只拼单斜杠 /api/health", async () => {
+    const { urls, http } = recordingHttp();
+    const { OutputAdapter } = await import("../packages/core/src/upstream/adapters.js");
+    expect(await new OutputAdapter("http://127.0.0.1:8103/", http as never).probe()).toBe(true);
+    expect(urls).toEqual(["http://127.0.0.1:8103/api/health"]);
+  });
+});
+
 describe("parseUpstreamError", () => {
   it("解析标准错误体", () => {
     const error = parseUpstreamError({
