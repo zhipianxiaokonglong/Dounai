@@ -23,6 +23,8 @@ mod computer;
 
 mod audio;
 
+mod click_through;
+
 mod l2d;
 
 mod lve;
@@ -91,6 +93,8 @@ fn main() {
                 .app_data_dir()
                 .unwrap_or_else(|_| std::env::temp_dir().join("com.dounai.desktop"));
             computer::init(app.handle(), data_dir);
+            // 透明区域点击穿透：两个窗口各起一个轮询线程，前端随后上报 alpha 掩码。
+            click_through::start_polling(app.handle().clone());
             // 启动即显示：本产品是常驻桌面的悬浮窗，用户双击图标后应当直接看到它。
             // 窗口以 visible(false) 建出，是为了等位置算好再显示，避免在默认位置闪一下。
             place_bottom_right(&window);
@@ -111,6 +115,8 @@ fn main() {
             get_runtime_endpoints,
             set_do_not_disturb,
             set_always_on_top,
+            click_through::set_click_regions,
+            click_through::set_click_through_enabled,
             hide_window,
             quit_app,
             computer::computer_status,
@@ -812,6 +818,7 @@ fn get_runtime_endpoints() -> Result<Option<RuntimeEndpoints>, String> {
 struct Settings {
     do_not_disturb: bool,
     always_on_top: bool,
+    click_through: bool,
     hotkey_toggle: String,
     hotkey_dnd: String,
     hotkey_abort: String,
@@ -836,6 +843,7 @@ fn get_settings<R: Runtime>(app: AppHandle<R>) -> Settings {
     Settings {
         do_not_disturb,
         always_on_top,
+        click_through: click_through::enabled(),
         hotkey_toggle: accel_of("toggle_window"),
         hotkey_dnd: accel_of("toggle_dnd"),
         hotkey_abort: accel_of("abort_task"),

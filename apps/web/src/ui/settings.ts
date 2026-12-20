@@ -46,6 +46,8 @@ export interface DounaiSettings {
   };
   /** 勿扰模式：不播放语音、不主动弹窗 */
   doNotDisturb: boolean;
+  /** 透明区域点击穿透：默认启用；关闭后整个悬浮窗都接收鼠标 */
+  clickThrough: boolean;
   /** 全局唤起快捷键（展示用；实际注册在主进程） */
   hotkey: string;
   computer: ComputerSettings;
@@ -141,6 +143,7 @@ export const DEFAULT_SETTINGS: DounaiSettings = {
     surface: "#ffffff",
   },
   doNotDisturb: false,
+  clickThrough: true,
   hotkey: "Ctrl+Alt+D",
   computer: { ...DEFAULT_COMPUTER_SETTINGS },
 };

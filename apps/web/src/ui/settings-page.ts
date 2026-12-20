@@ -47,6 +47,7 @@ const el = {
   avatarNote: must<HTMLElement>("avatar-note"),
   dnd: must<HTMLInputElement>("dnd"),
   alwaysTop: must<HTMLInputElement>("always-top"),
+  clickThrough: must<HTMLInputElement>("click-through"),
   computerEnabled: must<HTMLInputElement>("computer-enabled"),
   computerPolicy: must<HTMLSelectElement>("computer-policy"),
   computerReadonly: must<HTMLInputElement>("computer-readonly"),
@@ -551,14 +552,18 @@ el.hotkeyResetAll.addEventListener("click", () => {
 
 async function loadDesktopSettings(): Promise<void> {
   try {
-    const native = await invokeApp<{ do_not_disturb: boolean; always_on_top: boolean }>(
-      "get_settings",
-    );
+    const native = await invokeApp<{
+      do_not_disturb: boolean;
+      always_on_top: boolean;
+      click_through: boolean;
+    }>("get_settings");
     el.dnd.checked = Boolean(native.do_not_disturb);
     el.alwaysTop.checked = Boolean(native.always_on_top);
+    el.clickThrough.checked = native.click_through !== false;
   } catch {
     el.dnd.checked = Boolean(settings.doNotDisturb);
     el.alwaysTop.checked = true;
+    el.clickThrough.checked = settings.clickThrough !== false;
   }
 }
 
@@ -574,6 +579,17 @@ el.alwaysTop.addEventListener("change", () => {
   void invokeApp("set_always_on_top", { enabled: el.alwaysTop.checked })
     .then(() => setNote(el.alwaysTop.checked ? "悬浮窗已置顶。" : "悬浮窗已取消置顶。", "ok"))
     .catch(() => setNote("无法修改置顶状态；请确认悬浮窗仍在运行。", "error"));
+});
+
+el.clickThrough.addEventListener("change", () => {
+  const enabled = el.clickThrough.checked;
+  settings.clickThrough = enabled;
+  saveSettings(settings);
+  // 主进程直接改状态；同时广播让两个透明窗口的掩码逻辑同步（本窗口自身已同步）。
+  void invokeApp("set_click_through_enabled", { enabled })
+    .then(() => emitAppEvent("dounai://click-through", enabled))
+    .then(() => setNote(enabled ? "透明区域点击穿透已开启。" : "透明区域点击穿透已关闭。", "ok"))
+    .catch(() => setNote("无法修改点击穿透；请确认悬浮窗仍在运行。", "error"));
 });
 
 /* ------------------------------------------------------------------ */

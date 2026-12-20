@@ -54,6 +54,14 @@ import {
 } from "./bridge.js";
 import { chooseAudioRoute } from "./audio-route.js";
 import { detectRuntime, loadLauncherEndpoints, resolveEndpoints } from "./runtime.js";
+import {
+  dilateOpaque,
+  packOpaque,
+  startMaskReporter,
+  syncClickThroughSetting,
+  watchClickThroughSetting,
+  type ClickMask,
+} from "./click-mask.js";
 
 registerAvatar("logo", () => new LogoAvatarRenderer());
 
@@ -1805,3 +1813,82 @@ void (async () => {
     showBadge("部分服务未连接", "error");
   }
 })();
+
+/* ------------------------------------------------------------------ */
+/* 透明区域点击穿透                                                    */
+/* ------------------------------------------------------------------ */
+
+/** 每 4 逻辑像素一格；主进程按逻辑坐标查询掩码。 */
+const MASK_SCALE = 4;
+
+/** 参与交互的 UI 元素；其余区域视为透明，交给下层窗口。 */
+const interactiveRoots = (): HTMLElement[] => {
+  const ids = ["avatar-host", "badge", "panel"];
+  const roots: HTMLElement[] = [];
+  for (const id of ids) {
+    const node = document.getElementById(id);
+    if (!(node instanceof HTMLElement)) continue;
+    if (node.hidden) continue;
+    const rect = node.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) roots.push(node);
+  }
+  return roots;
+};
+
+function captureClickMask(): ClickMask | null {
+  const width = Math.max(1, Math.min(256, Math.round(window.innerWidth / MASK_SCALE)));
+  const height = Math.max(1, Math.min(256, Math.round(window.innerHeight / MASK_SCALE)));
+  const opaque = new Uint8Array(width * height);
+  const roots = interactiveRoots();
+  if (roots.length === 0) return { width, height, bits: packOpaque(opaque) };
+
+  // 用几何形状填充，不用 elementFromPoint：
+  // 窗口一旦穿透，WebView2 的命中测试会返回 null，逐点采样会全灭。
+  // 头像近似圆形，徽标与面板用矩形，都是 CSS 像素，直接换算到网格。
+  const fillRect = (left: number, top: number, right: number, bottom: number): void => {
+    const x0 = Math.max(0, Math.floor(left / MASK_SCALE));
+    const x1 = Math.min(width - 1, Math.ceil(right / MASK_SCALE));
+    const y0 = Math.max(0, Math.floor(top / MASK_SCALE));
+    const y1 = Math.min(height - 1, Math.ceil(bottom / MASK_SCALE));
+    for (let gy = y0; gy <= y1; gy += 1) {
+      for (let gx = x0; gx <= x1; gx += 1) {
+        opaque[gy * width + gx] = 1;
+      }
+    }
+  };
+  const fillEllipse = (cx: number, cy: number, rx: number, ry: number): void => {
+    if (rx <= 0 || ry <= 0) return;
+    const x0 = Math.max(0, Math.floor((cx - rx) / MASK_SCALE));
+    const x1 = Math.min(width - 1, Math.ceil((cx + rx) / MASK_SCALE));
+    const y0 = Math.max(0, Math.floor((cy - ry) / MASK_SCALE));
+    const y1 = Math.min(height - 1, Math.ceil((cy + ry) / MASK_SCALE));
+    for (let gy = y0; gy <= y1; gy += 1) {
+      for (let gx = x0; gx <= x1; gx += 1) {
+        const px = (gx + 0.5) * MASK_SCALE;
+        const py = (gy + 0.5) * MASK_SCALE;
+        const nx = (px - cx) / rx;
+        const ny = (py - cy) / ry;
+        if (nx * nx + ny * ny <= 1) opaque[gy * width + gx] = 1;
+      }
+    }
+  };
+
+  for (const node of roots) {
+    const rect = node.getBoundingClientRect();
+    if (node.id === "avatar-host") {
+      fillEllipse(
+        rect.left + rect.width / 2,
+        rect.top + rect.height / 2,
+        rect.width / 2,
+        rect.height / 2,
+      );
+    } else {
+      fillRect(rect.left, rect.top, rect.right, rect.bottom);
+    }
+  }
+  return { width, height, bits: packOpaque(dilateOpaque(opaque, width, height)) };
+}
+
+startMaskReporter("main", captureClickMask);
+syncClickThroughSetting();
+watchClickThroughSetting();

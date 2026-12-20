@@ -29,6 +29,14 @@ import {
 import type { AvatarEvent } from "../avatar/output/types.js";
 import { buildAssetUrl } from "../asset-url.js";
 import { emitAppEvent, listenAppEvent } from "../ui/bridge.js";
+import {
+  packImageData,
+  packOpaque,
+  startMaskReporter,
+  syncClickThroughSetting,
+  watchClickThroughSetting,
+  type ClickMask,
+} from "../ui/click-mask.js";
 import { loadSettings, saveSettings } from "../ui/settings.js";
 
 const L2D_EVENT_CHANNEL = "dounai://l2d-event";
@@ -99,6 +107,8 @@ try {
     autoDensity: true,
     resolution: Math.min(window.devicePixelRatio || 1, 2),
     resizeTo: window,
+    // 点击穿透要读回 alpha；不保留 drawing buffer 时帧外 readPixels 是空的。
+    preserveDrawingBuffer: true,
   });
 } catch (error) {
   showError(
@@ -385,3 +395,41 @@ window.addEventListener(
 );
 
 void loadActiveModel();
+
+/* ------------------------------------------------------------------ */
+/* 透明区域点击穿透                                                    */
+/* ------------------------------------------------------------------ */
+
+/** 每 4 逻辑像素一格；主进程按逻辑坐标查询掩码。 */
+const MASK_SCALE = 4;
+
+const maskCanvas = document.createElement("canvas");
+const maskCtx = maskCanvas.getContext("2d", { willReadFrequently: true });
+
+function captureClickMask(): ClickMask | null {
+  const width = Math.max(1, Math.min(256, Math.round(window.innerWidth / MASK_SCALE)));
+  const height = Math.max(1, Math.min(256, Math.round(window.innerHeight / MASK_SCALE)));
+  if (!maskCtx) return null;
+  if (maskCanvas.width !== width || maskCanvas.height !== height) {
+    maskCanvas.width = width;
+    maskCanvas.height = height;
+  }
+
+  // 错误浮层盖住整窗：整窗都要能点，不能穿透。
+  if (!el.overlay.hidden) {
+    return { width, height, bits: packOpaque(new Uint8Array(width * height).fill(1)) };
+  }
+
+  const canvas = app.view as HTMLCanvasElement;
+  if (!canvas || canvas.width === 0 || canvas.height === 0) {
+    return { width, height, bits: packOpaque(new Uint8Array(width * height)) };
+  }
+
+  maskCtx.clearRect(0, 0, width, height);
+  maskCtx.drawImage(canvas, 0, 0, width, height);
+  return { width, height, bits: packImageData(maskCtx.getImageData(0, 0, width, height)) };
+}
+
+startMaskReporter("l2d", captureClickMask);
+syncClickThroughSetting();
+watchClickThroughSetting();
